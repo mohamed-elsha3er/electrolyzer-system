@@ -1,11 +1,15 @@
-# Private Wi-Fi & Firebase device credentials (NEVER commit!)
-firmware/ElectrolyzerFirebase/cloud_config.h
+﻿# Private Wi-Fi & Firebase device credentials (NEVER commit!)
+**/cloud_config.h
 
 # Firebase CLI cache & logs
-.firebase/
+**/.firebase/
 firebase-debug.log
 firebase-debug.*.log
 *.log
+
+# SolidWorks temporary lock files
+~$*.SLD*
+~$*.sld*
 
 # OS & editor files
 .DS_Store
