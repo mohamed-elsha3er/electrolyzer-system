@@ -1,0 +1,14 @@
+# Private Wi-Fi & Firebase device credentials (NEVER commit!)
+firmware/ElectrolyzerFirebase/cloud_config.h
+
+# Firebase CLI cache & logs
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+*.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
