@@ -20,7 +20,19 @@ const operations = {
   "/api/toggle?dev=p1": "refill",
   "/api/toggle?dev=autorefill": "autoRefill",
   "/api/cal_mq8": "calibrate",
-  "/api/reset": "reset"
+  "/api/reset": "reset",
+  "/api/pump?id=1&mode=auto": "p1Auto",
+  "/api/pump?id=1&mode=manual": "p1Manual",
+  "/api/pump?id=1&on=1": "p1Start",
+  "/api/pump?id=1&on=0": "p1Stop",
+  "/api/pump?id=2&mode=auto": "p2Auto",
+  "/api/pump?id=2&mode=manual": "p2Manual",
+  "/api/pump?id=2&on=1": "p2Start",
+  "/api/pump?id=2&on=0": "p2Stop",
+  "/api/valve?mode=auto": "valveAuto",
+  "/api/valve?mode=manual": "valveManual",
+  "/api/valve?on=1": "valveOpen",
+  "/api/valve?on=0": "valveClose"
 };
 
 const form = document.getElementById("sign-in");

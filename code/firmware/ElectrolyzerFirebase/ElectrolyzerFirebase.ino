@@ -63,6 +63,12 @@ const uint32_t PUMP1_MAX_RUN_MS   = 120000; // Max 2 min continuous refill
 const uint32_t PUMP2_ON_MS        = 120000;
 const uint32_t PUMP2_OFF_MS       = 180000;
 
+// Manual control safety timeouts
+const uint32_t MANUAL_PUMP1_MAX_RUN_MS  = 120000; // Manual Pump 1 auto-stops after 2 min
+const uint32_t MANUAL_PUMP2_MAX_RUN_MS  = 600000; // Manual Pump 2 auto-stops after 10 min
+const uint32_t MANUAL_VALVE_MAX_OPEN_MS = 300000; // Manual Tank Valve auto-closes after 5 min
+const bool MANUAL_PUMP1_STOP_WHEN_FULL  = true;   // Manual Pump 1 stops once level reads OK
+
 // Wi-Fi Access Point Credentials
 const char* AP_SSID = "Electrolyzer-Control";
 
@@ -92,7 +98,15 @@ uint32_t bootMs         = 0;
 // Control & Safety States
 bool cellRequested      = false; // User wants cell ON (starts OFF for safety!)
 bool autoRefillEnabled  = true;  // Auto-refill while a run is requested
-bool manualPump1        = false;
+bool manualPump1        = false; // Legacy auto-mode refill trigger
+bool pump1Manual        = false; // false = Auto, true = Manual
+bool pump2Manual        = false;
+bool valveManual        = false;
+bool pump1ManualOn      = false;
+bool pump2ManualOn      = false;
+bool valveManualOn      = false;
+uint32_t pump2ManualStartMs = 0;
+uint32_t valveManualStartMs = 0;
 
 bool emergencyLatched   = false;
 bool thermalPaused      = false;
@@ -101,6 +115,7 @@ String faultReason      = "OK";
 bool relayCellState     = false;
 bool relayPump1State    = false;
 bool relayPump2State    = false;
+bool relayValveState    = false;
 
 uint32_t pump1StartMs   = 0;
 uint32_t pump2PhaseStartMs = 0;
@@ -236,26 +251,38 @@ void evaluateSafetyAndOutputs() {
     faultReason = "TEMP_SENSOR_FAULT (Check MAX6675)";
   }
 
-  // --- Relay 3: Pump 1 refills only while the confirmed level is low ---
-  const bool refillAllowed = cellRequested && refillNeeded &&
-                             !thermalPaused && !emergencyLatched && !pump1TimeoutFault;
-  if (!refillAllowed) {
-    manualPump1 = false;
-  }
-  bool wantPump1 = refillAllowed && (autoRefillEnabled || manualPump1);
-  if (wantPump1) {
-    if (!relayPump1State) pump1StartMs = now;
-    if (now - pump1StartMs >= PUMP1_MAX_RUN_MS) {
-      wantPump1 = false;
-      manualPump1 = false;
-      pump1TimeoutFault = true;
-      cellRequested = false;
+  // --- Relay 3: Pump 1 ---
+  if (pump1Manual) {
+    bool wantPump1 = pump1ManualOn && !emergencyLatched &&
+                     !(MANUAL_PUMP1_STOP_WHEN_FULL && waterLevelKnown && waterOK);
+    if (wantPump1) {
+      if (!relayPump1State) pump1StartMs = now;
+      if (now - pump1StartMs >= MANUAL_PUMP1_MAX_RUN_MS) wantPump1 = false;
     }
+    if (!wantPump1) pump1ManualOn = false;
+    relayPump1State = wantPump1;
+  } else {
+    // Auto: refills only while the confirmed level is low and a run is requested.
+    const bool refillAllowed = cellRequested && refillNeeded &&
+                               !thermalPaused && !emergencyLatched && !pump1TimeoutFault;
+    if (!refillAllowed) {
+      manualPump1 = false;
+    }
+    bool wantPump1 = refillAllowed && (autoRefillEnabled || manualPump1);
+    if (wantPump1) {
+      if (!relayPump1State) pump1StartMs = now;
+      if (now - pump1StartMs >= PUMP1_MAX_RUN_MS) {
+        wantPump1 = false;
+        manualPump1 = false;
+        pump1TimeoutFault = true;
+        cellRequested = false;
+      }
+    }
+    relayPump1State = wantPump1;
   }
-  relayPump1State = wantPump1;
 
-  // An active refill can keep a running cell on. Starting still requires water OK.
-  const bool continuingDuringRefill = wasCellRunning && relayPump1State;
+  // An active auto refill can keep a running cell on. Starting still requires water OK.
+  const bool continuingDuringRefill = wasCellRunning && relayPump1State && !pump1Manual;
   relayCellState = cellRequested && waterLevelKnown &&
                    !thermalPaused && !emergencyLatched && !pump1TimeoutFault &&
                    (waterOK || continuingDuringRefill);
@@ -267,15 +294,23 @@ void evaluateSafetyAndOutputs() {
       faultReason = "THERMAL_PAUSE";
     } else if (!waterLevelKnown) {
       faultReason = "WATER_LEVEL_PENDING";
-    } else if (relayPump1State) {
+    } else if (relayPump1State && !pump1Manual) {
       faultReason = "REFILLING";
     } else {
       faultReason = waterOK ? "OK" : "LOW_WATER_INHIBIT";
     }
   }
 
-  // --- Relay 4: Pump 2 cycles while the cell is energized ---
-  if (!relayCellState) {
+  // --- Relay 4: Pump 2 ---
+  if (pump2Manual) {
+    bool wantPump2 = pump2ManualOn && !emergencyLatched;
+    if (wantPump2) {
+      if (!relayPump2State) pump2ManualStartMs = now;
+      if (now - pump2ManualStartMs >= MANUAL_PUMP2_MAX_RUN_MS) wantPump2 = false;
+    }
+    if (!wantPump2) pump2ManualOn = false;
+    relayPump2State = wantPump2;
+  } else if (!relayCellState) {
     relayPump2State = false;
   } else if (!wasCellRunning) {
     relayPump2State = true;
@@ -288,9 +323,20 @@ void evaluateSafetyAndOutputs() {
     }
   }
 
-  // Tank supply follows its own sensor, independently of the cell Start/Stop.
-  tankRefill.update(now, tankAdc, !TANK_VALVE_ENABLED || tankAdc < 0 || emergencyLatched);
-  writeTankValve(tankRefill.opened());
+  // --- Supply Tank Valve ---
+  if (valveManual) {
+    bool wantValve = valveManualOn && TANK_VALVE_ENABLED && !emergencyLatched;
+    if (wantValve) {
+      if (!relayValveState) valveManualStartMs = now;
+      if (now - valveManualStartMs >= MANUAL_VALVE_MAX_OPEN_MS) wantValve = false;
+    }
+    if (!wantValve) valveManualOn = false;
+    relayValveState = wantValve;
+  } else {
+    tankRefill.update(now, tankAdc, !TANK_VALVE_ENABLED || tankAdc < 0 || emergencyLatched);
+    relayValveState = tankRefill.opened();
+  }
+  writeTankValve(relayValveState);
 
   // --- Apply to Hardware Pins ---
   writeRelayPin(PIN_RELAY_CELL,  relayCellState);
@@ -366,6 +412,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .row button, .pump-state { min-width: 100px; text-align: center; }
     .row button[data-on="true"], .pump-state[data-on="true"] { background: #e2f4ee; color: #005a4a; }
     .pump-state { border-radius: 10px; padding: 8px 10px; background: var(--track); }
+    .pump + .pump { margin-top: 10px; }
+    .pump .actions { margin-top: 6px; }
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    .seg button { border: 0; border-radius: 0; min-width: 88px; min-height: 38px; }
+    .seg button + button { border-left: 1px solid var(--line); }
+    .seg button[aria-pressed="true"] { background: var(--ink); color: var(--white); }
+    .hint { color: var(--muted); font-size: .82rem; margin: 8px 0 2px; }
     .feedback { color: var(--muted); font-size: .88rem; margin: 8px 0 0; }
     .feedback:empty { display: none; }
     @media (max-width: 420px) { .gauges { grid-template-columns: 1fr; } }
@@ -429,11 +482,51 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </section>
 
   <section aria-labelledby="aux-heading">
-    <h2 id="aux-heading">Pumps</h2>
-    <div class="panel">
-      <div class="row"><span id="auto-label">Auto refill</span><button type="button" id="auto" aria-labelledby="auto-label auto" data-command="/api/toggle?dev=autorefill">—</button></div>
-      <div class="row"><span id="p1-label">Pump 1 (water refill)</span><button type="button" id="p1" aria-labelledby="p1-label p1" data-command="/api/toggle?dev=p1">—</button></div>
-      <div class="row"><span>Pump 2 (timed cycle)</span><strong class="pump-state" id="p2">—</strong></div>
+    <h2 id="aux-heading">Pumps &amp; Valve</h2>
+    <div class="panel pump">
+      <div class="row"><span>Pump 1 (water refill)</span><strong class="pump-state" id="p1">—</strong></div>
+      <div class="row"><span>Mode</span>
+        <div class="seg" role="group" aria-label="Pump 1 mode">
+          <button type="button" id="p1-auto" data-command="/api/pump?id=1&amp;mode=auto">Auto</button>
+          <button type="button" id="p1-manual" data-command="/api/pump?id=1&amp;mode=manual">Manual</button>
+        </div>
+      </div>
+      <div class="row" id="p1-auto-row"><span id="auto-label">Auto refill</span><button type="button" id="auto" aria-labelledby="auto-label auto" data-command="/api/toggle?dev=autorefill">—</button></div>
+      <div class="actions" id="p1-controls">
+        <button type="button" class="start" data-command="/api/pump?id=1&amp;on=1">Start pump 1</button>
+        <button type="button" class="stop" data-command="/api/pump?id=1&amp;on=0">Stop pump 1</button>
+      </div>
+      <p class="hint" id="p1-hint"></p>
+    </div>
+
+    <div class="panel pump">
+      <div class="row"><span>Pump 2 (circulation)</span><strong class="pump-state" id="p2">—</strong></div>
+      <div class="row"><span>Mode</span>
+        <div class="seg" role="group" aria-label="Pump 2 mode">
+          <button type="button" id="p2-auto" data-command="/api/pump?id=2&amp;mode=auto">Auto</button>
+          <button type="button" id="p2-manual" data-command="/api/pump?id=2&amp;mode=manual">Manual</button>
+        </div>
+      </div>
+      <div class="actions" id="p2-controls">
+        <button type="button" class="start" data-command="/api/pump?id=2&amp;on=1">Start pump 2</button>
+        <button type="button" class="stop" data-command="/api/pump?id=2&amp;on=0">Stop pump 2</button>
+      </div>
+      <p class="hint" id="p2-hint"></p>
+    </div>
+
+    <div class="panel pump">
+      <div class="row"><span>Supply tank valve (12V)</span><strong class="pump-state" id="valve">—</strong></div>
+      <div class="row"><span>Mode</span>
+        <div class="seg" role="group" aria-label="Tank valve mode">
+          <button type="button" id="valve-auto" data-command="/api/valve?mode=auto">Auto</button>
+          <button type="button" id="valve-manual" data-command="/api/valve?mode=manual">Manual</button>
+        </div>
+      </div>
+      <div class="actions" id="valve-controls">
+        <button type="button" class="start" data-command="/api/valve?on=1">Open valve</button>
+        <button type="button" class="stop" data-command="/api/valve?on=0">Close valve</button>
+      </div>
+      <p class="hint" id="valve-hint"></p>
     </div>
   </section>
 
@@ -503,6 +596,35 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     el(id).dataset.on = on;
   }
 
+  const fmtTime = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  const pumpHints = {
+    1: ['Auto: refills while the cell runs and the water level is low.',
+        'Manual: stops automatically after 2 min, when water level reads OK, or on emergency.'],
+    2: ['Auto: runs 2 min on / 3 min off while the cell is running.',
+        'Manual: stops automatically after 10 min or on emergency.']
+  };
+  function renderPump(n, running, manual, left) {
+    const state = el('p' + n);
+    state.textContent = running ? (manual && left ? 'Running · ' + fmtTime(left) + ' left' : 'Running') : 'Stopped';
+    state.dataset.on = running;
+    el('p' + n + '-auto').setAttribute('aria-pressed', !manual);
+    el('p' + n + '-manual').setAttribute('aria-pressed', manual);
+    el('p' + n + '-controls').querySelectorAll('button').forEach(b => { b.disabled = !manual; });
+    if (n === 1) el('p1-auto-row').hidden = manual;
+    el('p' + n + '-hint').textContent = pumpHints[n][manual ? 1 : 0];
+  }
+  function renderValve(open, manual, left, enabled) {
+    const state = el('valve');
+    state.textContent = !enabled ? 'Disabled' : (open ? (manual && left ? 'Open · ' + fmtTime(left) + ' left' : 'Open') : 'Closed');
+    state.dataset.on = open;
+    el('valve-auto').setAttribute('aria-pressed', !manual);
+    el('valve-manual').setAttribute('aria-pressed', manual);
+    el('valve-controls').querySelectorAll('button').forEach(b => { b.disabled = !manual || !enabled; });
+    el('valve-hint').textContent = manual
+      ? 'Manual: closes automatically after 5 min or on emergency.'
+      : 'Auto: opens when supply tank ADC is low and closes when full.';
+  }
+
   function render(data) {
     el('temp').textContent = data.tempFault ? 'Sensor fault' : data.temp.toFixed(1) + ' °C';
     setGauge(gTemp, data.temp, !data.tempFault);
@@ -532,8 +654,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
 
     setToggle('cell', data.rCell);
     setToggle('auto', data.autoRefill);
-    setToggle('p1', data.rP1);
-    setToggle('p2', data.rP2);
+    renderPump(1, data.rP1, Boolean(data.p1Manual), data.p1Left || 0);
+    renderPump(2, data.rP2, Boolean(data.p2Manual), data.p2Left || 0);
+    renderValve(Boolean(data.tankValveOpen), Boolean(data.valveManual), data.valveLeft || 0, data.tankValveEnabled !== false);
 
     const banner = el('banner');
     const fault = faultLabels[data.fault] || data.fault;
@@ -621,10 +744,66 @@ String controllerStatusJson() {
   json += "\"fault\":\"" + faultReason + "\"";
   json += ",\"tankAdc\":" + String(tankAdc);
   json += ",\"tankValveEnabled\":" + String(TANK_VALVE_ENABLED ? "true" : "false");
-  json += ",\"tankValveOpen\":" + String(tankRefill.opened() ? "true" : "false");
+  json += ",\"tankValveOpen\":" + String(relayValveState ? "true" : "false");
   json += ",\"tankValveTimeout\":" + String(tankRefill.timedOut() ? "true" : "false");
+  json += ",\"p1Manual\":" + String(pump1Manual ? "true" : "false");
+  json += ",\"p2Manual\":" + String(pump2Manual ? "true" : "false");
+  json += ",\"valveManual\":" + String(valveManual ? "true" : "false");
+  {
+    const uint32_t now = millis();
+    uint32_t p1Left = 0, p2Left = 0, vLeft = 0;
+    if (pump1Manual && relayPump1State && now - pump1StartMs < MANUAL_PUMP1_MAX_RUN_MS)
+      p1Left = (MANUAL_PUMP1_MAX_RUN_MS - (now - pump1StartMs)) / 1000;
+    if (pump2Manual && relayPump2State && now - pump2ManualStartMs < MANUAL_PUMP2_MAX_RUN_MS)
+      p2Left = (MANUAL_PUMP2_MAX_RUN_MS - (now - pump2ManualStartMs)) / 1000;
+    if (valveManual && relayValveState && now - valveManualStartMs < MANUAL_VALVE_MAX_OPEN_MS)
+      vLeft = (MANUAL_VALVE_MAX_OPEN_MS - (now - valveManualStartMs)) / 1000;
+    json += ",\"p1Left\":" + String(p1Left);
+    json += ",\"p2Left\":" + String(p2Left);
+    json += ",\"valveLeft\":" + String(vLeft);
+  }
   json += "}";
   return json;
+}
+
+void setPumpMode(int id, bool manual) {
+  if (id == 1) {
+    pump1Manual = manual;
+    pump1ManualOn = false;
+  } else {
+    pump2Manual = manual;
+    pump2ManualOn = false;
+    if (!manual) {
+      relayPump2State = relayCellState;
+      pump2PhaseStartMs = millis();
+    }
+  }
+  evaluateSafetyAndOutputs();
+}
+
+String setPumpManual(int id, bool on) {
+  if ((id == 1 && !pump1Manual) || (id == 2 && !pump2Manual)) return "Switch the pump to Manual first";
+  if (on && emergencyLatched) return "Reset the emergency alarm first";
+  if (on && id == 1 && MANUAL_PUMP1_STOP_WHEN_FULL && waterLevelKnown && waterOK)
+    return "Water level already reads OK";
+  if (id == 1) pump1ManualOn = on; else pump2ManualOn = on;
+  evaluateSafetyAndOutputs();
+  return "";
+}
+
+void setValveMode(bool manual) {
+  valveManual = manual;
+  valveManualOn = false;
+  evaluateSafetyAndOutputs();
+}
+
+String setValveManual(bool on) {
+  if (!valveManual) return "Switch the valve to Manual first";
+  if (!TANK_VALVE_ENABLED) return "Tank valve is disabled";
+  if (on && emergencyLatched) return "Reset the emergency alarm first";
+  valveManualOn = on;
+  evaluateSafetyAndOutputs();
+  return "";
 }
 
 void toggleManualPump1() {
@@ -675,6 +854,42 @@ void handleCloudCommand() {
         resetControllerAlarm();
         ack.accepted = !emergencyLatched;
         break;
+      case CloudOp::P1Auto:
+        setPumpMode(1, false);
+        break;
+      case CloudOp::P1Manual:
+        setPumpMode(1, true);
+        break;
+      case CloudOp::P1Start:
+        ack.accepted = setPumpManual(1, true).isEmpty();
+        break;
+      case CloudOp::P1Stop:
+        ack.accepted = setPumpManual(1, false).isEmpty();
+        break;
+      case CloudOp::P2Auto:
+        setPumpMode(2, false);
+        break;
+      case CloudOp::P2Manual:
+        setPumpMode(2, true);
+        break;
+      case CloudOp::P2Start:
+        ack.accepted = setPumpManual(2, true).isEmpty();
+        break;
+      case CloudOp::P2Stop:
+        ack.accepted = setPumpManual(2, false).isEmpty();
+        break;
+      case CloudOp::ValveAuto:
+        setValveMode(false);
+        break;
+      case CloudOp::ValveManual:
+        setValveMode(true);
+        break;
+      case CloudOp::ValveOpen:
+        ack.accepted = setValveManual(true).isEmpty();
+        break;
+      case CloudOp::ValveClose:
+        ack.accepted = setValveManual(false).isEmpty();
+        break;
       default:
         ack.accepted = false;
         break;
@@ -703,6 +918,38 @@ void setupWebRoutes() {
       autoRefillEnabled = !autoRefillEnabled;
     }
     server.send(200, "text/plain", "OK");
+  });
+
+  server.on("/api/pump", []() {
+    int id = server.arg("id").toInt();
+    if (id != 1 && id != 2) { server.send(400, "text/plain", "Invalid pump id"); return; }
+    if (server.hasArg("mode")) {
+      setPumpMode(id, server.arg("mode") == "manual");
+      server.send(200, "text/plain", "OK");
+      return;
+    }
+    if (server.hasArg("on")) {
+      String err = setPumpManual(id, server.arg("on") == "1");
+      if (err.length()) { server.send(409, "text/plain", err); return; }
+      server.send(200, "text/plain", "OK");
+      return;
+    }
+    server.send(400, "text/plain", "Missing mode or on");
+  });
+
+  server.on("/api/valve", []() {
+    if (server.hasArg("mode")) {
+      setValveMode(server.arg("mode") == "manual");
+      server.send(200, "text/plain", "OK");
+      return;
+    }
+    if (server.hasArg("on")) {
+      String err = setValveManual(server.arg("on") == "1");
+      if (err.length()) { server.send(409, "text/plain", err); return; }
+      server.send(200, "text/plain", "OK");
+      return;
+    }
+    server.send(400, "text/plain", "Missing mode or on");
   });
 
   server.on("/api/cal_mq8", []() {

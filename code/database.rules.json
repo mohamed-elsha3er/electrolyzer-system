@@ -22,7 +22,7 @@
           ".validate": "newData.isString() && newData.val().matches(/^[a-f0-9]{32}$/)"
         },
         "op": {
-          ".validate": "newData.isString() && newData.val().matches(/^(start|stop|refill|autoRefill|calibrate|reset)$/)"
+          ".validate": "newData.isString() && newData.val().matches(/^(start|stop|refill|autoRefill|calibrate|reset|p1Auto|p1Manual|p1Start|p1Stop|p2Auto|p2Manual|p2Start|p2Stop|valveAuto|valveManual|valveOpen|valveClose)$/)"
         },
         "issuedAt": {
           ".validate": "newData.isNumber() && newData.val() >= now - 4500 && newData.val() <= now + 2000"

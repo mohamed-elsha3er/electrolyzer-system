@@ -15,7 +15,12 @@
 constexpr uint32_t CLOUD_INTERVAL_MS = 1000;
 constexpr int64_t CLOUD_COMMAND_LIFETIME_MS = 15000;
 
-enum class CloudOp { Invalid, Start, Stop, Refill, AutoRefill, Calibrate, Reset };
+enum class CloudOp {
+  Invalid, Start, Stop, Refill, AutoRefill, Calibrate, Reset,
+  P1Auto, P1Manual, P1Start, P1Stop,
+  P2Auto, P2Manual, P2Start, P2Stop,
+  ValveAuto, ValveManual, ValveOpen, ValveClose
+};
 
 struct CloudSnapshot { char json[768]; };
 struct CloudCommand {
@@ -52,6 +57,18 @@ static CloudOp parseCloudOp(const String &op) {
   if (op == "autoRefill") return CloudOp::AutoRefill;
   if (op == "calibrate") return CloudOp::Calibrate;
   if (op == "reset") return CloudOp::Reset;
+  if (op == "p1Auto") return CloudOp::P1Auto;
+  if (op == "p1Manual") return CloudOp::P1Manual;
+  if (op == "p1Start") return CloudOp::P1Start;
+  if (op == "p1Stop") return CloudOp::P1Stop;
+  if (op == "p2Auto") return CloudOp::P2Auto;
+  if (op == "p2Manual") return CloudOp::P2Manual;
+  if (op == "p2Start") return CloudOp::P2Start;
+  if (op == "p2Stop") return CloudOp::P2Stop;
+  if (op == "valveAuto") return CloudOp::ValveAuto;
+  if (op == "valveManual") return CloudOp::ValveManual;
+  if (op == "valveOpen") return CloudOp::ValveOpen;
+  if (op == "valveClose") return CloudOp::ValveClose;
   return CloudOp::Invalid;
 }
 
