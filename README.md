@@ -1,4 +1,4 @@
-﻿# Cylindrical Electrolyzer System
+# Cylindrical Electrolyzer System
 
 Complete project repository for the Cylindrical Concentric-Electrode Water Electrolyzer.
 
@@ -14,3 +14,6 @@ Complete project repository for the Cylindrical Concentric-Electrode Water Elect
    ```bash
    firebase deploy --project electrolyzer-e3fcf --only database,hosting
    ```
+Team:
+1- Yousef Ahmed Awad
+2- Mohammed Ibrahim Ibrahim 
