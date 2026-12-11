@@ -38,6 +38,7 @@ const int PIN_LEVEL       = 27; // INPUT_PULLUP (LOW = Water OK, HIGH = Low Wate
 const int PIN_RELAY_CELL  = 25; // Relay 1: Electrolyzer Power
 const int PIN_RELAY_PUMP1 = 32; // Relay 3: Peristaltic Pump 1 (Water Refill)
 const int PIN_RELAY_PUMP2 = 33; // Relay 4: Peristaltic Pump 2 (Timed Cycle)
+const int PIN_RELAY_PLC   = 13; // PLC Dry-Contact Signal (ON when Cell is running, OFF when stopped)
 
 const bool RELAY_ACTIVE_LOW = true;
 
@@ -136,7 +137,7 @@ void initRelaysSafe() {
     pinMode(TANK_VALVE_PIN, OUTPUT);
     writeTankValve(false);
   }
-  const int pins[] = {PIN_RELAY_CELL, PIN_RELAY_PUMP1, PIN_RELAY_PUMP2};
+  const int pins[] = {PIN_RELAY_CELL, PIN_RELAY_PUMP1, PIN_RELAY_PUMP2, PIN_RELAY_PLC};
   for (int pin : pins) {
     // Set OFF level BEFORE pinMode OUTPUT to prevent boot-time glitch!
     writeRelayPin(pin, false);
@@ -295,6 +296,7 @@ void evaluateSafetyAndOutputs() {
   writeRelayPin(PIN_RELAY_CELL,  relayCellState);
   writeRelayPin(PIN_RELAY_PUMP1, relayPump1State);
   writeRelayPin(PIN_RELAY_PUMP2, relayPump2State);
+  writeRelayPin(PIN_RELAY_PLC,   relayCellState);
 }
 
 int64_t lastStopAt = 0;
@@ -310,43 +312,47 @@ void setCellRequested(bool requested) {
 // ======================= 7. WEB DASHBOARD (HTML + API) =======================
 const char INDEX_HTML[] PROGMEM = R"rawliteral(
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>لوحة تحكم الإلكتروليزر</title>
+  <title>Electrolyzer Control</title>
   <style>
     :root {
       color-scheme: light;
-      --ink: #162e39;
-      --muted: #4a626a;
-      --line: #cedbd8;
-      --paper: #f0f4ef;
-      --white: #fff;
-      --teal: #006554;
-      --red: #ac2924;
+      --ink: #14303b;
+      --muted: #5b6f76;
+      --line: #dde5e3;
+      --track: #e9efee;
+      --white: #ffffff;
+      --teal: #00806a;
+      --amber: #d98e04;
+      --red: #c0302a;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font-family: system-ui, Tahoma, sans-serif; }
-    main { width: min(100% - 28px, 660px); margin: 18px auto 36px; }
-    header { background: var(--ink); color: var(--white); border-radius: 22px; padding: clamp(18px, 5vw, 30px); }
+    body { margin: 0; background: var(--white); color: var(--ink); font-family: system-ui, "Segoe UI", Roboto, sans-serif; }
+    main { width: min(100% - 28px, 720px); margin: 18px auto 40px; }
+    header { border-bottom: 2px solid var(--ink); padding-bottom: 16px; }
     .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    h1 { margin: 20px 0 14px; font-size: clamp(25px, 6vw, 39px); line-height: 1.25; }
+    h1 { margin: 14px 0 12px; font-size: clamp(26px, 6vw, 38px); line-height: 1.15; }
     h2 { margin: 0 0 10px; font-size: 1.05rem; }
-    .device { color: #acddd1; font: 700 .83rem ui-monospace, monospace; }
-    .link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #6c8a90; padding: 5px 10px; border-radius: 30px; font-size: .79rem; }
-    .link::before { content: ""; width: 7px; height: 7px; background: #f7c77a; border-radius: 50%; }
-    .link[data-online="true"]::before { background: #66e8be; }
-    .banner { margin: 0; padding: 10px 12px; border-radius: 10px; background: #2c4651; overflow-wrap: anywhere; }
-    .banner[data-kind="ok"] { background: #0b554b; }
-    .banner[data-kind="warn"] { background: #ffe2a5; color: #462c04; }
-    .banner[data-kind="error"] { background: #ffd9d3; color: #751d18; }
-    section { margin-top: 20px; }
-    .meters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-    .meter, .panel { background: var(--white); border: 1px solid var(--line); border-radius: 14px; }
-    .meter { padding: 12px; min-height: 96px; }
-    .meter span { color: var(--muted); font-size: .82rem; display: block; }
-    .meter strong { display: block; margin-top: 9px; font-size: clamp(1rem, 4.8vw, 1.65rem); font-variant-numeric: tabular-nums; }
+    .device { color: var(--muted); font-weight: 700; font-size: .85rem; }
+    .link { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); padding: 5px 11px; border-radius: 30px; font-size: .8rem; }
+    .link::before { content: ""; width: 8px; height: 8px; background: var(--amber); border-radius: 50%; }
+    .link[data-online="true"]::before { background: var(--teal); }
+    .banner { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--track); overflow-wrap: anywhere; }
+    .banner[data-kind="ok"] { background: #e2f4ee; color: #005a4a; }
+    .banner[data-kind="warn"] { background: #fff1d1; color: #5a3a00; }
+    .banner[data-kind="error"] { background: #fde0dc; color: #7a1c17; }
+    section { margin-top: 24px; }
+    .gauges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .gauge, .panel { background: var(--white); border: 1px solid var(--line); border-radius: 14px; }
+    .gauge { padding: 12px 12px 10px; text-align: center; }
+    .gauge > span { color: var(--muted); font-size: .85rem; display: block; text-align: left; }
+    .gauge svg { width: 100%; max-width: 220px; display: block; margin: 4px auto 0; }
+    .gauge .value { font-size: clamp(1.1rem, 4.6vw, 1.6rem); font-weight: 700; font-variant-numeric: tabular-nums; margin-top: -4px; }
+    .gauge .sub { color: var(--muted); font-size: .78rem; margin-top: 2px; }
+    .scale { font-size: 9px; fill: var(--muted); }
     .panel { padding: 11px 13px; }
     .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     button { min-height: 44px; padding: 8px 11px; font: inherit; font-weight: 700; border: 1px solid var(--line); border-radius: 10px; background: var(--white); color: var(--ink); cursor: pointer; }
@@ -358,76 +364,139 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .row + .row { border-top: 1px solid var(--line); }
     .row > span { font-weight: 650; }
     .row button, .pump-state { min-width: 100px; text-align: center; }
-    .row button[data-on="true"], .pump-state[data-on="true"] { background: #e0f4eb; color: #005a46; }
-    .pump-state { border-radius: 10px; padding: 8px 10px; background: var(--paper); }
+    .row button[data-on="true"], .pump-state[data-on="true"] { background: #e2f4ee; color: #005a4a; }
+    .pump-state { border-radius: 10px; padding: 8px 10px; background: var(--track); }
     .feedback { color: var(--muted); font-size: .88rem; margin: 8px 0 0; }
     .feedback:empty { display: none; }
+    @media (max-width: 420px) { .gauges { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
 <main>
   <header>
     <div class="top">
-      <span class="device" dir="ltr">ESP32</span>
-      <span class="link" id="connection">جارٍ الاتصال</span>
+      <span class="device">ESP32 · Local</span>
+      <span class="link" id="connection">Connecting</span>
     </div>
-    <h1>لوحة تحكم الإلكتروليزر</h1>
-    <p class="banner" id="banner" role="status">في انتظار قراءات الحساسات</p>
+    <h1>Electrolyzer Control</h1>
+    <p class="banner" id="banner" role="status">Waiting for sensor readings</p>
   </header>
 
   <section aria-labelledby="readings">
-    <h2 id="readings">القراءات</h2>
-    <div class="meters">
-      <div class="meter"><span>درجة الحرارة</span><strong id="temp" dir="auto">—</strong></div>
-      <div class="meter"><span>مستوى المياه</span><strong id="level">—</strong></div>
-      <div class="meter"><span>الهيدروجين · MQ-8</span><strong id="h2" dir="ltr" style="text-align:right">—</strong></div>
-      <div class="meter"><span>معايرة المقاومة · R0</span><strong id="r0" dir="ltr" style="text-align:right">—</strong></div>
-      <div class="meter"><span>قراءة حساس خزان التغذية</span><strong id="tank-adc" dir="ltr" style="text-align:right">—</strong></div>
-      <div class="meter"><span>صمام تغذية الخزان</span><strong id="tank-valve">—</strong></div>
+    <h2 id="readings">Sensor readings</h2>
+    <div class="gauges">
+      <div class="gauge">
+        <span>Temperature (MAX6675)</span>
+        <svg viewBox="0 0 200 118" id="g-temp" aria-hidden="true"></svg>
+        <div class="value" id="temp">—</div>
+        <div class="sub">Cutoff 80 °C · restart 50 °C</div>
+      </div>
+      <div class="gauge">
+        <span>Hydrogen (MQ-8)</span>
+        <svg viewBox="0 0 200 118" id="g-h2" aria-hidden="true"></svg>
+        <div class="value" id="h2">—</div>
+        <div class="sub" id="r0">R0 —</div>
+      </div>
+      <div class="gauge">
+        <span>Cell water level</span>
+        <svg viewBox="0 0 200 118" aria-hidden="true">
+          <rect x="70" y="8" width="60" height="96" rx="8" fill="none" stroke="#14303b" stroke-width="3"/>
+          <rect id="tank-fill" x="74" y="100" width="52" height="0" rx="4" fill="#9aa7ab"/>
+          <line x1="132" y1="40" x2="146" y2="40" stroke="#5b6f76" stroke-width="2"/>
+          <text x="150" y="43" class="scale">Sensor</text>
+        </svg>
+        <div class="value" id="level">—</div>
+        <div class="sub">Capacitive level sensor</div>
+      </div>
+      <div class="gauge">
+        <span>Supply tank</span>
+        <svg viewBox="0 0 200 118" id="g-tank" aria-hidden="true"></svg>
+        <div class="value" id="tank-adc">—</div>
+        <div class="sub" id="tank-valve">Valve —</div>
+      </div>
     </div>
   </section>
 
   <section aria-labelledby="cell-heading">
-    <h2 id="cell-heading">الخلية</h2>
+    <h2 id="cell-heading">Cell</h2>
     <div class="panel">
-      <div class="row"><span>حالة ريليه الخلية</span><strong id="cell">—</strong></div>
+      <div class="row"><span>Cell relay</span><strong class="pump-state" id="cell">—</strong></div>
       <div class="actions">
-        <button type="button" class="start" data-command="/api/cell?on=1">تشغيل الخلية</button>
-        <button type="button" class="stop" data-command="/api/cell?on=0">إيقاف الخلية</button>
+        <button type="button" class="start" data-command="/api/cell?on=1">Start cell</button>
+        <button type="button" class="stop" data-command="/api/cell?on=0">Stop cell</button>
       </div>
     </div>
   </section>
 
   <section aria-labelledby="aux-heading">
-    <h2 id="aux-heading">المضخات</h2>
+    <h2 id="aux-heading">Pumps</h2>
     <div class="panel">
-      <div class="row"><span id="auto-label">التعبئة التلقائية</span><button type="button" id="auto" aria-labelledby="auto-label auto" data-command="/api/toggle?dev=autorefill">—</button></div>
-      <div class="row"><span id="p1-label">المضخة ١</span><button type="button" id="p1" aria-labelledby="p1-label p1" data-command="/api/toggle?dev=p1">—</button></div>
-      <div class="row"><span>المضخة ٢ · تشغيل دوري</span><strong class="pump-state" id="p2">—</strong></div>
+      <div class="row"><span id="auto-label">Auto refill</span><button type="button" id="auto" aria-labelledby="auto-label auto" data-command="/api/toggle?dev=autorefill">—</button></div>
+      <div class="row"><span id="p1-label">Pump 1 (water refill)</span><button type="button" id="p1" aria-labelledby="p1-label p1" data-command="/api/toggle?dev=p1">—</button></div>
+      <div class="row"><span>Pump 2 (timed cycle)</span><strong class="pump-state" id="p2">—</strong></div>
     </div>
   </section>
 
   <section aria-labelledby="service-heading">
-    <h2 id="service-heading">الصيانة والإنذارات</h2>
+    <h2 id="service-heading">Maintenance and alarms</h2>
     <div class="actions">
-      <button type="button" data-command="/api/cal_mq8">معايرة MQ-8</button>
-      <button type="button" data-command="/api/reset">إعادة ضبط الإنذار</button>
+      <button type="button" data-command="/api/cal_mq8">Calibrate MQ-8</button>
+      <button type="button" data-command="/api/reset">Reset alarm</button>
     </div>
     <p id="feedback" class="feedback" role="status"></p>
   </section>
 </main>
 <script>
   const el = id => document.getElementById(id);
-  const onOff = on => on ? 'تشغيل' : 'إيقاف';
+  const onOff = on => on ? 'On' : 'Off';
+  const C = { teal: '#00806a', amber: '#d98e04', red: '#c0302a', track: '#e9efee', grey: '#9aa7ab' };
   const faultLabels = {
-    'TEMP_SENSOR_FAULT (Check MAX6675)': 'عطل في حساس الحرارة MAX6675',
-    'THERMAL_PAUSE': 'توقف مؤقت حتى تنخفض درجة الحرارة',
-    'H2_GAS_LEAK_CRITICAL (>= 1500 ppm)': 'ارتفاع قراءة الهيدروجين',
-    'WATER_LEVEL_PENDING': 'جارٍ تأكيد مستوى المياه',
-    'LOW_WATER_INHIBIT': 'مستوى المياه منخفض',
-    'REFILLING': 'جارٍ تعبئة المياه من الخزان',
-    'PUMP1_REFILL_TIMEOUT (Check Water Tank)': 'انتهت مهلة التعبئة. افحص خزان التغذية'
+    'TEMP_SENSOR_FAULT (Check MAX6675)': 'Temperature sensor fault (check MAX6675)',
+    'THERMAL_PAUSE': 'Paused until the temperature drops',
+    'H2_GAS_LEAK_CRITICAL (>= 1500 ppm)': 'Hydrogen level critical',
+    'WATER_LEVEL_PENDING': 'Confirming water level',
+    'LOW_WATER_INHIBIT': 'Water level low',
+    'REFILLING': 'Refilling water from the tank',
+    'PUMP1_REFILL_TIMEOUT (Check Water Tank)': 'Refill timed out. Check the supply tank'
   };
+
+  // ---- Semicircle gauge drawing ----
+  const CX = 100, CY = 100, R = 80;
+  const pt = f => { const a = Math.PI * (1 - f); return [CX + R * Math.cos(a), CY - R * Math.sin(a)]; };
+  const arc = (f0, f1) => {
+    const [x0, y0] = pt(f0), [x1, y1] = pt(f1);
+    return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+  };
+  const NS = 'http://www.w3.org/2000/svg';
+  function makeGauge(id, min, max, zones, labels) {
+    const svg = el(id);
+    const add = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); svg.appendChild(n); return n; };
+    add('path', { d: arc(0, 1), fill: 'none', stroke: C.track, 'stroke-width': 16 });
+    zones.forEach(([from, to, color]) => {
+      const f0 = (from - min) / (max - min), f1 = (to - min) / (max - min);
+      const n = add('path', { d: arc(f0, f1), fill: 'none', stroke: color, 'stroke-width': 3, opacity: .55 });
+      n.setAttribute('transform', `translate(${CX} ${CY}) scale(1.14) translate(${-CX} ${-CY})`);
+    });
+    const bar = add('path', { d: arc(0, 0.001), fill: 'none', stroke: C.grey, 'stroke-width': 16 });
+    const needle = add('line', { x1: CX, y1: CY, x2: CX - 62, y2: CY, stroke: '#14303b', 'stroke-width': 3, 'stroke-linecap': 'round' });
+    add('circle', { cx: CX, cy: CY, r: 5, fill: '#14303b' });
+    add('text', { x: 18, y: 115, class: 'scale', 'text-anchor': 'middle' }).textContent = labels[0];
+    add('text', { x: 182, y: 115, class: 'scale', 'text-anchor': 'middle' }).textContent = labels[1];
+    return { min, max, zones, bar, needle };
+  }
+  function setGauge(g, value, valid = true) {
+    if (!valid) { g.bar.setAttribute('d', arc(0, 0.001)); g.bar.setAttribute('stroke', C.grey); g.needle.setAttribute('transform', 'rotate(0 100 100)'); return; }
+    const f = Math.min(1, Math.max(0.001, (value - g.min) / (g.max - g.min)));
+    let color = C.teal;
+    g.zones.forEach(([from, to, c]) => { if (value >= from && value <= to) color = c; });
+    g.bar.setAttribute('d', arc(0, f));
+    g.bar.setAttribute('stroke', color);
+    g.needle.setAttribute('transform', `rotate(${(f * 180).toFixed(1)} 100 100)`);
+  }
+
+  const gTemp = makeGauge('g-temp', 0, 100, [[0, 50, C.teal], [50, 80, C.amber], [80, 100, C.red]], ['0 °C', '100 °C']);
+  const gH2   = makeGauge('g-h2', 0, 2000, [[0, 500, C.teal], [500, 1500, C.amber], [1500, 10000, C.red]], ['0', '2000 ppm']);
+  const gTank = makeGauge('g-tank', 0, 4095, [[0, 1200, C.red], [1200, 2500, C.amber], [2500, 4095, C.teal]], ['0', '4095']);
 
   function setToggle(id, on) {
     el(id).textContent = onOff(on);
@@ -435,17 +504,33 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   }
 
   function render(data) {
-    el('tank-adc').textContent = Number.isInteger(data.tankAdc) && data.tankAdc >= 0 ? data.tankAdc : '—';
-    el('tank-valve').textContent = data.tankValveTimeout ? 'انتهت مهلة الملء'
-      : !data.tankValveEnabled ? 'معطل'
-      : data.tankValveOpen ? 'مفتوح' : 'مغلق';
-    el('temp').textContent = data.tempFault ? 'عطل الحساس' : data.temp.toFixed(1) + ' °C';
-    el('level').textContent = data.levelReady
-      ? (data.waterOK ? 'المستوى مناسب' : 'المستوى منخفض')
-      : 'جارٍ التحقق';
-    el('h2').textContent = Math.round(data.h2) + ' ppm';
-    el('r0').textContent = data.r0.toFixed(2) + ' kΩ';
-    el('cell').textContent = onOff(data.rCell);
+    el('temp').textContent = data.tempFault ? 'Sensor fault' : data.temp.toFixed(1) + ' °C';
+    setGauge(gTemp, data.temp, !data.tempFault);
+
+    el('h2').textContent = data.warmup ? Math.round(data.h2) + ' ppm (warming up)' : Math.round(data.h2) + ' ppm';
+    el('r0').textContent = 'R0 ' + data.r0.toFixed(2) + ' kΩ';
+    setGauge(gH2, data.h2);
+
+    const fill = el('tank-fill');
+    let h = 40, color = C.grey, text = 'Checking';
+    if (data.levelReady) {
+      h = data.waterOK ? 80 : 22;
+      color = data.waterOK ? C.teal : C.red;
+      text = data.waterOK ? 'Level OK' : 'Level low';
+    }
+    fill.setAttribute('height', h);
+    fill.setAttribute('y', 100 - h);
+    fill.setAttribute('fill', color);
+    el('level').textContent = text;
+
+    const tankValid = Number.isInteger(data.tankAdc) && data.tankAdc >= 0;
+    el('tank-adc').textContent = tankValid ? 'ADC ' + data.tankAdc : '—';
+    setGauge(gTank, data.tankAdc, tankValid);
+    el('tank-valve').textContent = data.tankValveTimeout ? 'Valve: Fill timeout'
+      : !data.tankValveEnabled ? 'Valve: Disabled'
+      : data.tankValveOpen ? 'Valve: Open' : 'Valve: Closed';
+
+    setToggle('cell', data.rCell);
     setToggle('auto', data.autoRefill);
     setToggle('p1', data.rP1);
     setToggle('p2', data.rP2);
@@ -454,15 +539,15 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     const fault = faultLabels[data.fault] || data.fault;
     if (data.emergency) {
       banner.dataset.kind = 'error';
-      banner.textContent = 'إيقاف طوارئ · ' + fault;
+      banner.textContent = 'Emergency stop: ' + fault;
     } else if (data.fault !== 'OK' || data.gasWarning || data.warmup) {
       banner.dataset.kind = 'warn';
       if (data.fault !== 'OK') banner.textContent = fault;
-      else if (data.gasWarning) banner.textContent = 'تنبيه · ارتفاع قراءة الهيدروجين';
-      else banner.textContent = 'حساس الهيدروجين في مرحلة التسخين';
+      else if (data.gasWarning) banner.textContent = 'Warning: hydrogen reading is high';
+      else banner.textContent = 'Hydrogen sensor is warming up';
     } else {
       banner.dataset.kind = 'ok';
-      banner.textContent = 'لا توجد إنذارات نشطة';
+      banner.textContent = 'No active alarms';
     }
   }
 
@@ -474,13 +559,13 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       const response = await fetch('/api/status', {cache: 'no-store'});
       if (!response.ok) throw new Error();
       render(await response.json());
-      el('connection').textContent = 'متصل';
+      el('connection').textContent = 'Connected';
       el('connection').dataset.online = 'true';
     } catch (error) {
-      el('connection').textContent = 'الاتصال منقطع';
+      el('connection').textContent = 'Disconnected';
       el('connection').dataset.online = 'false';
       el('banner').dataset.kind = 'warn';
-      el('banner').textContent = 'تعذّر تحديث القراءات';
+      el('banner').textContent = 'Could not update readings';
     } finally {
       polling = false;
     }
@@ -489,7 +574,7 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   async function sendCommand(button) {
     const url = button.dataset.command;
     const calibrating = url === '/api/cal_mq8';
-    if (calibrating && !confirm('تأكد أن حساس MQ-8 في هواء نقي وجاهز للمعايرة. هل تريد المتابعة؟')) return;
+    if (calibrating && !confirm('Make sure the MQ-8 sensor is in clean air and ready to calibrate. Continue?')) return;
 
     button.disabled = true;
     el('feedback').textContent = '';
@@ -498,9 +583,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       if (!response.ok || (calibrating && (await response.text()) !== 'CALIBRATED')) {
         throw new Error();
       }
-      if (calibrating) el('feedback').textContent = 'تم حفظ معايرة MQ-8';
+      if (calibrating) el('feedback').textContent = 'MQ-8 calibration saved';
     } catch (error) {
-      el('feedback').textContent = calibrating ? 'تعذّرت معايرة MQ-8' : 'تعذّر إرسال الأمر';
+      el('feedback').textContent = calibrating ? 'MQ-8 calibration failed' : 'Could not send the command';
     } finally {
       button.disabled = false;
       poll();
