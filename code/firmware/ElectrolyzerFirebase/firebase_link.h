@@ -77,9 +77,10 @@ static int cloudHttp(const String &url, const char *verb, const String &payload,
   transport.setCACert(GOOGLE_ROOTS);
   transport.setHandshakeTimeout(4);
   HTTPClient http;
-  http.setConnectTimeout(2500);
-  http.setTimeout(2500);
-  if (!http.begin(transport, url)) return -1;
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  String fullUrl = (strcmp(verb, "PUT") == 0) ? (url + "&print=silent") : url;
+  if (!http.begin(transport, fullUrl)) return -1;
   int status;
   if (strcmp(verb, "GET") == 0) {
     status = http.GET();
@@ -113,40 +114,6 @@ static String databaseUrl(const char *path, const String &token) {
   return String(FIREBASE_DATABASE) + "/electrolyzer/" + path + ".json?auth=" + token;
 }
 
-static int cloudDbHttp(WiFiClientSecure &transport, HTTPClient &http,
-                       const String &url, const char *verb,
-                       const String &payload, String &response) {
-  http.setReuse(true);
-  http.setConnectTimeout(3000);
-  http.setTimeout(3000);
-  String fullUrl = (strcmp(verb, "PUT") == 0) ? (url + "&print=silent") : url;
-  if (!http.begin(transport, fullUrl)) {
-    transport.stop();
-    return -1;
-  }
-  int status;
-  if (strcmp(verb, "GET") == 0) {
-    status = http.GET();
-  } else {
-    http.addHeader("Content-Type", "application/json");
-    status = http.sendRequest(verb, payload);
-  }
-  if (status > 0) {
-    // Always drain response body so Keep-Alive TLS stream stays clean!
-    if (strcmp(verb, "GET") == 0 && status == 200) {
-      response = http.getString();
-    } else if (status != 204) {
-      http.getString();
-    }
-  } else {
-    http.end();
-    transport.stop();
-    return status;
-  }
-  http.end();
-  return status;
-}
-
 static void cloudWorker(void *) {
   String token;
   uint32_t signedInAt = 0;
@@ -155,12 +122,6 @@ static void cloudWorker(void *) {
   CloudAck pendingAck{};
   CloudSnapshot snapshot;
 
-  WiFiClientSecure dbTransport;
-  dbTransport.setCACert(GOOGLE_ROOTS);
-  dbTransport.setHandshakeTimeout(4);
-  HTTPClient dbHttp;
-  dbHttp.setReuse(true);
-
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(CLOUD_INTERVAL_MS));
     if (WiFi.status() != WL_CONNECTED || time(nullptr) < 1700000000) continue;
@@ -168,9 +129,11 @@ static void cloudWorker(void *) {
     if (!token.length() || millis() - signedInAt >= 3000000) {
       token = cloudSignIn();
       if (!token.length()) {
+        Serial.println("[Cloud] Sign-in failed, retrying in 5s...");
         vTaskDelay(pdMS_TO_TICKS(5000));
         continue;
       }
+      Serial.println("[Cloud] Signed in to Firebase OK.");
       signedInAt = millis();
     }
 
@@ -183,7 +146,7 @@ static void cloudWorker(void *) {
       doc["accepted"] = pendingAck.accepted;
       String body, unused;
       serializeJson(doc, body);
-      const int result = cloudDbHttp(dbTransport, dbHttp, databaseUrl("ack", token), "PUT", body, unused);
+      const int result = cloudHttp(databaseUrl("ack", token), "PUT", body, unused);
       if (result == 200 || result == 204) {
         pendingAck.id[0] = 0;
         lastPublished = millis() - 1500;
@@ -192,7 +155,7 @@ static void cloudWorker(void *) {
     }
 
     String response;
-    int status = cloudDbHttp(dbTransport, dbHttp, databaseUrl("request", token), "GET", "", response);
+    int status = cloudHttp(databaseUrl("request", token), "GET", "", response);
     if (status == 401 || status == 403) { token = ""; continue; }
     if (status == 200 && response != "null") {
       JsonDocument doc;
@@ -210,7 +173,6 @@ static void cloudWorker(void *) {
           command.operation = operation;
           if (xQueueSend(cloudCommands, &command, 0) == pdTRUE) {
             memcpy(lastQueued, id, sizeof lastQueued);
-            // Wait briefly for loop() to process & queue the ack so it ships immediately
             vTaskDelay(pdMS_TO_TICKS(50));
             if (xQueueReceive(cloudAcks, &newAck, 0) == pdTRUE) {
               pendingAck = newAck;
@@ -220,7 +182,7 @@ static void cloudWorker(void *) {
               ackDoc["accepted"] = pendingAck.accepted;
               String ackBody, ackUnused;
               serializeJson(ackDoc, ackBody);
-              const int ackRes = cloudDbHttp(dbTransport, dbHttp, databaseUrl("ack", token), "PUT", ackBody, ackUnused);
+              const int ackRes = cloudHttp(databaseUrl("ack", token), "PUT", ackBody, ackUnused);
               if (ackRes == 200 || ackRes == 204) {
                 pendingAck.id[0] = 0;
                 lastPublished = millis() - 1500;
@@ -231,16 +193,17 @@ static void cloudWorker(void *) {
       }
     }
 
-    if (millis() - lastPublished >= 1000 && xQueuePeek(cloudSnapshots, &snapshot, 0) == pdTRUE) {
+    if (millis() - lastPublished >= 1500 && xQueuePeek(cloudSnapshots, &snapshot, 0) == pdTRUE) {
       JsonDocument doc;
       if (!deserializeJson(doc, snapshot.json)) {
         doc["session"] = cloudSession;
         doc["updatedAt"][".sv"] = "timestamp";
         String body, unused;
         serializeJson(doc, body);
-        status = cloudDbHttp(dbTransport, dbHttp, databaseUrl("status", token), "PUT", body, unused);
+        status = cloudHttp(databaseUrl("status", token), "PUT", body, unused);
         if (status == 200 || status == 204) lastPublished = millis();
-        if (status == 401 || status == 403) token = "";
+        else if (status == 401 || status == 403) token = "";
+        else Serial.printf("[Cloud] Status PUT failed: %d\n", status);
       }
     }
   }
