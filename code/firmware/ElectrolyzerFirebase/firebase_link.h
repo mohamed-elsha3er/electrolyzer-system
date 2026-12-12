@@ -117,9 +117,10 @@ static int cloudDbHttp(WiFiClientSecure &transport, HTTPClient &http,
                        const String &url, const char *verb,
                        const String &payload, String &response) {
   http.setReuse(true);
-  http.setConnectTimeout(2500);
-  http.setTimeout(2500);
-  if (!http.begin(transport, url)) {
+  http.setConnectTimeout(3000);
+  http.setTimeout(3000);
+  String fullUrl = (strcmp(verb, "PUT") == 0) ? (url + "&print=silent") : url;
+  if (!http.begin(transport, fullUrl)) {
     transport.stop();
     return -1;
   }
@@ -130,9 +131,14 @@ static int cloudDbHttp(WiFiClientSecure &transport, HTTPClient &http,
     http.addHeader("Content-Type", "application/json");
     status = http.sendRequest(verb, payload);
   }
-  if (status == 200 && strcmp(verb, "PUT") != 0) {
-    response = http.getString();
-  } else if (status < 0) {
+  if (status > 0) {
+    // Always drain response body so Keep-Alive TLS stream stays clean!
+    if (strcmp(verb, "GET") == 0 && status == 200) {
+      response = http.getString();
+    } else if (status != 204) {
+      http.getString();
+    }
+  } else {
     http.end();
     transport.stop();
     return status;
@@ -178,7 +184,7 @@ static void cloudWorker(void *) {
       String body, unused;
       serializeJson(doc, body);
       const int result = cloudDbHttp(dbTransport, dbHttp, databaseUrl("ack", token), "PUT", body, unused);
-      if (result == 200) {
+      if (result == 200 || result == 204) {
         pendingAck.id[0] = 0;
         lastPublished = millis() - 1500;
       }
@@ -214,7 +220,8 @@ static void cloudWorker(void *) {
               ackDoc["accepted"] = pendingAck.accepted;
               String ackBody, ackUnused;
               serializeJson(ackDoc, ackBody);
-              if (cloudDbHttp(dbTransport, dbHttp, databaseUrl("ack", token), "PUT", ackBody, ackUnused) == 200) {
+              const int ackRes = cloudDbHttp(dbTransport, dbHttp, databaseUrl("ack", token), "PUT", ackBody, ackUnused);
+              if (ackRes == 200 || ackRes == 204) {
                 pendingAck.id[0] = 0;
                 lastPublished = millis() - 1500;
               }
@@ -232,7 +239,7 @@ static void cloudWorker(void *) {
         String body, unused;
         serializeJson(doc, body);
         status = cloudDbHttp(dbTransport, dbHttp, databaseUrl("status", token), "PUT", body, unused);
-        if (status == 200) lastPublished = millis();
+        if (status == 200 || status == 204) lastPublished = millis();
         if (status == 401 || status == 403) token = "";
       }
     }
