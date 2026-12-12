@@ -826,6 +826,16 @@ void resetControllerAlarm() {
   setCellRequested(false);
 }
 
+void publishCloudSnapshot() {
+  if (!cloudSnapshots) return;
+  const String status = controllerStatusJson();
+  CloudSnapshot snapshot{};
+  if (status.length() < sizeof snapshot.json) {
+    status.toCharArray(snapshot.json, sizeof snapshot.json);
+    xQueueOverwrite(cloudSnapshots, &snapshot);
+  }
+}
+
 void handleCloudCommand() {
   if (!cloudCommands || !cloudAcks) return;
   CloudCommand command;
@@ -903,6 +913,8 @@ void handleCloudCommand() {
     }
   }
   xQueueOverwrite(cloudAcks, &ack);
+  evaluateSafetyAndOutputs();
+  publishCloudSnapshot();
 }
 
 void setupWebRoutes() {
@@ -1026,6 +1038,7 @@ uint32_t lastReadMs = 0;
 void loop() {
   server.handleClient();
   handleSerial();
+  handleCloudCommand();
 
   if (millis() - lastReadMs >= 500) {
     lastReadMs = millis();
@@ -1034,15 +1047,7 @@ void loop() {
     sampleTankLevel();
     updateMQ8();
     evaluateSafetyAndOutputs();
-    handleCloudCommand();
-    if (cloudSnapshots) {
-      const String status = controllerStatusJson();
-      CloudSnapshot snapshot{};
-      if (status.length() < sizeof snapshot.json) {
-        status.toCharArray(snapshot.json, sizeof snapshot.json);
-        xQueueOverwrite(cloudSnapshots, &snapshot);
-      }
-    }
+    publishCloudSnapshot();
 
     static int printDiv = 0;
     if (++printDiv >= 2) { // Print to Serial every 1s
