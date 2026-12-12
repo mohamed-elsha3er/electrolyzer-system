@@ -43,6 +43,7 @@ const int PIN_RELAY_PLC   = 13; // PLC Dry-Contact Signal (ON when Cell is runni
 const bool RELAY_ACTIVE_LOW = true;
 
 // ======================= 2. CALIBRATION & SAFETY LIMITS =======================
+const bool BYPASS_TEMP_SENSOR_TEST = false;
 const float TEMP_OFFSET           = 0.0;   // Verified 0.0 C against medical thermometer
 constexpr float TEMP_CUTOFF_C    = 80.0;
 constexpr float TEMP_RESTART_C   = 50.0;
@@ -163,6 +164,12 @@ void initRelaysSafe() {
 
 // ======================= 5. SENSOR FUNCTIONS =======================
 void updateTemperature() {
+  if (BYPASS_TEMP_SENSOR_TEST) {
+    tempSensorFault = false;
+    latestTempC = 25.0;
+    currentTempC = 25.0;
+    return;
+  }
   int status = thermoCouple.read();
   if (status != STATUS_OK) {
     tempSensorFault = true;

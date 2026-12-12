@@ -1,0 +1,543 @@
+﻿<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>Electrolyzer Complete Electrical Schematic v6</title>
+<style>
+  @page { size: 1860px 1460px; margin: 0; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1860px; height: 1460px; background: #ffffff; font-family: 'Segoe UI', Tahoma, Arial, sans-serif; overflow: hidden; }
+  .header {
+    width: 1860px;
+    height: 100px;
+    background: #0f172a;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 28px;
+    border-bottom: 4px solid #38bdf8;
+    gap: 20px;
+  }
+  .title-block { flex: 1; }
+  .title-block h1 { font-size: 21px; font-weight: 800; color: #f8fafc; margin-bottom: 5px; white-space: nowrap; }
+  .title-block p { font-size: 12.5px; color: #94a3b8; direction: ltr; text-align: right; }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: center;
+    direction: ltr;
+    max-width: 780px;
+    justify-content: flex-end;
+  }
+  .leg { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #e2e8f0; white-space: nowrap; }
+  .sw { width: 18px; height: 5px; border-radius: 3px; display: inline-block; }
+  .canvas-wrap {
+    width: 1860px;
+    height: 1360px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    padding: 10px 20px;
+  }
+  svg#schematic {
+    width: 1820px;
+    height: 1340px;
+    display: block;
+    direction: ltr;
+  }
+  .wire { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .svg-label { font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
+  .mono { font-family: 'Consolas', 'Courier New', monospace; direction: ltr; unicode-bidi: isolate; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-block">
+      <h1>المخطط الكهربائي الكامل لخلية التحليل الكهربائي (v6 — العوامة + الفالف + سينسور الخزان + PLC)</h1>
+      <p>ESP32S 38-Pin • SMPS 24V/10A • XL4016E1 • 3× LM2596S • 2×(2-Ch) + 2×(1-Ch) Relays • 2× Pumps • 12V Valve (G26) • PLC Dry Contact (G13) • Water Sensor (G35)</p>
+    </div>
+    <div class="legend">
+      <span class="leg"><i class="sw" style="background:#ef4444"></i>+24V DC</span>
+      <span class="leg"><i class="sw" style="background:#f97316"></i>+12V DC</span>
+      <span class="leg"><i class="sw" style="background:#eab308"></i>+5V DC</span>
+      <span class="leg"><i class="sw" style="background:#06b6d4"></i>+3.3V DC</span>
+      <span class="leg"><i class="sw" style="background:#22c55e"></i>Sensors</span>
+      <span class="leg"><i class="sw" style="background:#a855f7"></i>Relay GPIOs</span>
+      <span class="leg"><i class="sw" style="background:#ec4899"></i>PLC Dry Contact</span>
+      <span class="leg"><i class="sw" style="background:#64748b"></i>Common GND</span>
+    </div>
+  </div>
+  <div class="canvas-wrap">
+    <svg id="schematic" viewBox="0 0 1820 1340" class="w-full h-auto" style="direction: ltr;">
+          <defs>
+            <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="currentColor" stroke-opacity="0.06" stroke-width="1"/>
+            </pattern>
+            <marker id="arrRed" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444"/>
+            </marker>
+            <marker id="arrOrange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+            </marker>
+            <marker id="arrGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#22c55e"/>
+            </marker>
+            <marker id="arrPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7"/>
+            </marker>
+            <marker id="arrYellow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#eab308"/>
+            </marker>
+            <marker id="arrPink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#ec4899"/>
+            </marker>
+          </defs>
+
+          <!-- Background Grid -->
+          <rect width="1820" height="1340" fill="url(#grid)" rx="14" />
+
+          <!-- ==================== WIRES LAYER ==================== -->
+
+          <!-- 1. COMMON GND BUS (Bottom y=1290) -->
+          <g class="wire-group" data-layers="gnd,all">
+            <path class="wire" d="M 120 1290 L 1700 1290" stroke="#64748b" stroke-width="4.5" />
+            <text x="910" y="1318" text-anchor="middle" fill="#64748b" font-size="13" font-weight="700" class="svg-label">COMMON GND BUS — الأرضي المشترك (كل أطراف السالب متصلة هنا ما عدا خرج XL4016E1 وخط الـ PLC المعزول)</text>
+            <!-- SMPS V- -> LM2596 #1, #2, #3 IN- -> GND Bus -->
+            <path class="wire" d="M 120 185 L 120 242 L 22 242 L 22 1290 L 120 1290" stroke="#64748b" stroke-width="2.6" />
+            <path class="wire" d="M 22 689 L 65 689" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 22 854 L 65 854" stroke="#64748b" stroke-width="2.2" />
+            <circle cx="22" cy="689" r="3.5" fill="#64748b"/>
+            <circle cx="22" cy="854" r="3.5" fill="#64748b"/>
+
+            <!-- Top 4 Sensors GND rail (y=316 -> x=282 -> GND Bus) -->
+            <path class="wire" d="M 282 1290 L 282 316 L 1665 316" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 480 120 L 480 316" stroke="#64748b" stroke-width="2" />
+            <path class="wire" d="M 730 120 L 730 316" stroke="#64748b" stroke-width="2" />
+            <path class="wire" d="M 885 288 L 885 316" stroke="#64748b" stroke-width="2" />
+            <path class="wire" d="M 1340 120 L 1340 316" stroke="#64748b" stroke-width="2" />
+            <path class="wire" d="M 1665 120 L 1665 316" stroke="#64748b" stroke-width="2" />
+            <circle cx="480" cy="316" r="3.5" fill="#64748b"/>
+            <circle cx="730" cy="316" r="3.5" fill="#64748b"/>
+            <circle cx="885" cy="316" r="3.5" fill="#64748b"/>
+            <circle cx="1340" cy="316" r="3.5" fill="#64748b"/>
+
+            <!-- LM2596 #1, #2 OUT- -> x=282 -->
+            <path class="wire" d="M 250 689 L 282 689" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 250 854 L 282 854" stroke="#64748b" stroke-width="2.2" />
+            <circle cx="282" cy="689" r="4" fill="#64748b"/>
+            <circle cx="282" cy="854" r="4" fill="#64748b"/>
+
+            <!-- ESP32 GND -> GND Bus -->
+            <path class="wire" d="M 555 885 L 555 1290" stroke="#64748b" stroke-width="2.4" />
+            <!-- Relays #1, #2, #3 (2-Ch) GND -> x=790 -> GND Bus -->
+            <path class="wire" d="M 855 642 L 790 642 L 790 1290" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 855 912 L 790 912" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 855 1200 L 790 1200" stroke="#64748b" stroke-width="2.2" />
+            <circle cx="790" cy="912" r="4" fill="#64748b"/>
+            <circle cx="790" cy="1200" r="4" fill="#64748b"/>
+            <!-- XL4016E1 IN- -> x=1215 -> GND Bus -->
+            <path class="wire" d="M 1295 578 L 1225 578 L 1225 1290" stroke="#64748b" stroke-width="2.6" />
+            <!-- Fan, Pump 1, Pump 2, Solenoid Valve GND -> x=1700 -> GND Bus -->
+            <path class="wire" d="M 1525 698 L 1700 698 L 1700 1290" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 1585 828 L 1700 828" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 1585 950 L 1700 950" stroke="#64748b" stroke-width="2.2" />
+            <path class="wire" d="M 1585 1196 L 1700 1196" stroke="#64748b" stroke-width="2.2" />
+            <circle cx="1700" cy="828" r="4" fill="#64748b"/>
+            <circle cx="1700" cy="950" r="4" fill="#64748b"/>
+            <circle cx="1700" cy="1196" r="4" fill="#64748b"/>
+
+            <!-- Bus Dots -->
+            <circle cx="120" cy="1290" r="5" fill="#64748b"/>
+            <circle cx="282" cy="1290" r="5" fill="#64748b"/>
+            <circle cx="555" cy="1290" r="5" fill="#64748b"/>
+            <circle cx="790" cy="1290" r="5" fill="#64748b"/>
+            <circle cx="1225" cy="1290" r="5" fill="#64748b"/>
+            <circle cx="1700" cy="1290" r="5" fill="#64748b"/>
+          </g>
+
+          <!-- 2. +24V POWER DISTRIBUTION (No Fuse) -->
+          <g class="wire-group" data-layers="power,all">
+            <path class="wire" d="M 200 185 L 200 268" stroke="#ef4444" stroke-width="3.2" />
+            <path class="wire" d="M 200 318 L 200 428 L 44 428 L 44 825 L 65 825" stroke="#ef4444" stroke-width="2.4" />
+            <path class="wire" d="M 44 660 L 65 660" stroke="#ef4444" stroke-width="2.4" />
+            <circle cx="44" cy="660" r="4" fill="#ef4444"/>
+          </g>
+
+          <!-- 3. +24V TO RELAYS & CELL & PUMPS -->
+          <g class="wire-group" data-layers="power,relays,all">
+            <path class="wire" d="M 200 228 L 312 228 L 312 405 L 1160 405 L 1160 880" stroke="#ef4444" stroke-width="2.8" />
+            <circle cx="200" cy="228" r="4.5" fill="#ef4444"/>
+            <text x="1020" y="399" text-anchor="middle" fill="#ef4444" font-size="11" font-weight="700" class="mono">+24V MAIN BUS → RELAY 1, 3, 4 COM</text>
+            <!-- R1 COM & NO -> SW #2 -> XL4016E1 -->
+            <path class="wire" d="M 1160 492 L 1095 492" stroke="#ef4444" stroke-width="2.8" />
+            <circle cx="1160" cy="492" r="4" fill="#ef4444"/>
+            <path class="wire" d="M 1095 522 L 1190 522 L 1190 450 L 1295 450" stroke="#ef4444" stroke-width="2.8" marker-end="url(#arrRed)" />
+            <path class="wire" d="M 1385 475 L 1385 505" stroke="#ef4444" stroke-width="3" marker-end="url(#arrRed)" />
+            <!-- XL4016E1 OUT+ / OUT- -> Electrolyzer Cell -->
+            <path class="wire" d="M 1480 535 L 1560 535" stroke="#ef4444" stroke-width="4.5" />
+            <path class="wire" d="M 1480 572 L 1560 572" stroke="#1e293b" stroke-width="4.5" />
+            <text x="1520" y="526" text-anchor="middle" fill="#ef4444" font-size="11" font-weight="700" class="mono">CELL +</text>
+            <text x="1520" y="589" text-anchor="middle" fill="#64748b" font-size="11" font-weight="700" class="mono">CELL -</text>
+            <!-- R3 COM & NO (Pump 1) -->
+            <path class="wire" d="M 1160 762 L 1095 762" stroke="#ef4444" stroke-width="2.6" />
+            <circle cx="1160" cy="762" r="4" fill="#ef4444"/>
+            <path class="wire" d="M 1095 792 L 1295 792" stroke="#ef4444" stroke-width="2.6" marker-end="url(#arrRed)" />
+            <!-- R4 COM & NO (Pump 2) -->
+            <path class="wire" d="M 1160 880 L 1095 880" stroke="#ef4444" stroke-width="2.6" />
+            <path class="wire" d="M 1095 912 L 1295 912" stroke="#ef4444" stroke-width="2.6" marker-end="url(#arrRed)" />
+          </g>
+
+          <!-- 4 & 5. +5V POWER (Buck #1 -> ESP32 + MQ-8 + Relays #1,#2,#3 + Direct 5V Fan) -->
+          <g class="wire-group" data-layers="power,relays,sensors,all">
+            <path class="wire" d="M 250 660 L 366 660" stroke="#eab308" stroke-width="2.8" />
+            <circle cx="366" cy="660" r="4" fill="#eab308"/>
+            <!-- To ESP32 5V/VIN -->
+            <path class="wire" d="M 366 495 L 485 495" stroke="#eab308" stroke-width="2.8" marker-end="url(#arrYellow)" />
+            <circle cx="366" cy="495" r="4" fill="#eab308"/>
+            <text x="424" y="487" text-anchor="middle" fill="#ca8a04" font-size="10.5" font-weight="700" class="mono">+5V → ESP32</text>
+            <!-- To MQ-8 VCC -->
+            <path class="wire" d="M 366 660 L 366 146 L 775 146 L 775 120" stroke="#eab308" stroke-width="2.4" />
+            <text x="640" y="140" text-anchor="middle" fill="#ca8a04" font-size="10.5" font-weight="700" class="mono">+5V (Buck #1) → MQ-8 VCC</text>
+            <!-- Relays #1, #2, #3 (2-Ch) VCC -->
+            <path class="wire" d="M 366 660 L 366 1230 L 822 1230 L 822 614 L 855 614" stroke="#eab308" stroke-width="2.6" />
+            <path class="wire" d="M 822 884 L 855 884" stroke="#eab308" stroke-width="2.6" />
+            <path class="wire" d="M 822 1172 L 855 1172" stroke="#eab308" stroke-width="2.6" />
+            <circle cx="822" cy="884" r="4" fill="#eab308"/>
+            <circle cx="822" cy="1172" r="4" fill="#eab308"/>
+            <!-- Direct +5V to 5V Fan -->
+            <path class="wire" d="M 822 682 L 1295 682" stroke="#eab308" stroke-width="2.8" marker-end="url(#arrYellow)" />
+            <circle cx="822" cy="682" r="4" fill="#eab308"/>
+            <text x="1175" y="674" text-anchor="middle" fill="#ca8a04" font-size="10.5" font-weight="700" class="mono">+5V مباشر → المروحة</text>
+          </g>
+
+          <!-- 6. +12V (Buck #2 -> Relay #3 IN2/CH6 COM -> 12V Solenoid Valve!) -->
+          <g class="wire-group" data-layers="power,relays,all">
+            <!-- Down to Relay #3 (2-Ch) CH6 COM (12V Solenoid Valve) -->
+            <path class="wire" d="M 250 825 L 338 825 L 338 1255 L 1160 1255 L 1160 1148 L 1095 1148" stroke="#f97316" stroke-width="2.6" />
+            <text x="970" y="1248" text-anchor="middle" fill="#ea580c" font-size="10.5" font-weight="700" class="mono">+12V (Buck #2) → Relay #3 CH6 COM (Solenoid Valve)</text>
+            <!-- Relay #3 (2-Ch) CH6 NO -> 12V Solenoid Valve (+) -->
+            <path class="wire" d="M 1095 1180 L 1295 1180" stroke="#f97316" stroke-width="2.8" marker-end="url(#arrOrange)" />
+          </g>
+
+          <!-- 7. SENSOR WIRES TO ESP32 (ALL 4 SENSORS!) -->
+          <g class="wire-group" data-layers="sensors,all">
+            <!-- ESP32 3.3V -> MAX6675 VCC AND -> Red Water Level Sensor (+) -->
+            <path class="wire" d="M 485 542 L 398 542 L 398 120 L 445 120" stroke="#06b6d4" stroke-width="2.4" />
+            <path class="wire" d="M 398 342 L 1520 342 L 1520 120" stroke="#06b6d4" stroke-width="2.2" />
+            <circle cx="398" cy="342" r="3.5" fill="#06b6d4"/>
+            <text x="1425" y="336" text-anchor="middle" fill="#0891b2" font-size="10" font-weight="700" class="mono">+3.3V → Water Level Sensor (+)</text>
+
+            <!-- MAX6675 SPI (SCK=18, SO=19, CS=5) -->
+            <path class="wire" d="M 485 602 L 414 602 L 414 120" stroke="#22c55e" stroke-width="2" />
+            <path class="wire" d="M 485 638 L 430 638 L 430 120" stroke="#22c55e" stroke-width="2" />
+            <path class="wire" d="M 485 674 L 446 674 L 446 120" stroke="#22c55e" stroke-width="2" />
+
+            <!-- MQ-8 AO -> R1 (10k) -> Junction -> GPIO 34 AND -> R2 (10k) -> GND -->
+            <path class="wire" d="M 885 120 L 885 172" stroke="#22c55e" stroke-width="2.4" />
+            <path class="wire" d="M 885 212 L 885 246" stroke="#22c55e" stroke-width="2.4" />
+            <circle cx="885" cy="228" r="4.5" fill="#22c55e" />
+            <path class="wire" d="M 885 228 L 545 228 L 545 455" stroke="#22c55e" stroke-width="2.6" marker-end="url(#arrGreen)" />
+            <text x="690" y="222" text-anchor="middle" fill="#16a34a" font-size="10.5" font-weight="700" class="mono">Max 2.5V → GPIO 34</text>
+
+            <!-- PP Float Switch Wire 1 -> Direct to GPIO 27 (INPUT_PULLUP, No Diode, No 12V!) -->
+            <path class="wire" d="M 1195 120 L 1195 365 L 615 365 L 615 455" stroke="#22c55e" stroke-width="2.6" marker-end="url(#arrGreen)" />
+            <text x="955" y="359" text-anchor="middle" fill="#16a34a" font-size="10.5" font-weight="700" class="mono">PP Float Switch (Direct, 0V) → GPIO 27 (INPUT_PULLUP)</text>
+
+            <!-- NEW: Red Water Sensor Signal (S) -> GPIO 35 -->
+            <path class="wire" d="M 1590 120 L 1590 385 L 685 385 L 685 455" stroke="#22c55e" stroke-width="2.6" marker-end="url(#arrGreen)" />
+            <text x="1350" y="379" text-anchor="middle" fill="#16a34a" font-size="10.5" font-weight="700" class="mono">Water Level Sensor (S) → GPIO 35</text>
+          </g>
+
+          <!-- 8. ESP32 GPIO CONTROL WIRES TO RELAYS #1, #2, #3 -->
+          <g class="wire-group" data-layers="relays,all">
+            <!-- R1 CH1 (G25) -->
+            <path class="wire" d="M 725 510 L 855 510" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrPurple)" />
+            <!-- R2 CH3 (G32) & CH4 (G33) -->
+            <path class="wire" d="M 725 740 L 762 740 L 762 790 L 855 790" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrPurple)" />
+            <path class="wire" d="M 725 780 L 750 780 L 750 842 L 855 842" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrPurple)" />
+            <!-- Relay #3 (2-Ch): IN1 = PLC Signal (G13), IN2 = Solenoid Valve (G26) -->
+            <path class="wire" d="M 725 858 L 725 1022 L 855 1022" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrPurple)" />
+            <path class="wire" d="M 725 820 L 738 820 L 738 1134 L 855 1134" stroke="#a855f7" stroke-width="2.5" marker-end="url(#arrPurple)" />
+          </g>
+
+          <!-- 9. ISOLATED DRY-CONTACT PLC SIGNAL WIRES (Relay #3 IN1/CH5 COM & NO -> PLC) -->
+          <g class="wire-group" data-layers="relays,all">
+            <path class="wire" d="M 1095 1012 L 1295 1012" stroke="#ec4899" stroke-width="2.8" marker-end="url(#arrPink)" />
+            <path class="wire" d="M 1095 1044 L 1295 1044" stroke="#ec4899" stroke-width="2.8" marker-end="url(#arrPink)" />
+            <text x="1195" y="1004" text-anchor="middle" fill="#db2777" font-size="10" font-weight="700" class="mono">COM → PLC +24V</text>
+            <text x="1195" y="1060" text-anchor="middle" fill="#db2777" font-size="10" font-weight="700" class="mono">NO → PLC DI Input</text>
+          </g>
+
+          <!-- ==================== INTERFACE COMPONENTS ==================== -->
+          <!-- MQ-8 Resistors R1 & R2 -->
+          <g class="comp" data-id="mq8_div" data-layers="sensors,gnd,all">
+            <rect x="875" y="172" width="20" height="40" rx="4" fill="#fde68a" stroke="#b45309" stroke-width="1.8" />
+            <text x="904" y="196" fill="#ca8a04" font-size="11" font-weight="800" class="mono">R1 = 10kΩ</text>
+            <rect x="875" y="246" width="20" height="42" rx="4" fill="#fde68a" stroke="#b45309" stroke-width="1.8" />
+            <text x="904" y="271" fill="#ca8a04" font-size="11" font-weight="800" class="mono">R2 = 10kΩ</text>
+          </g>
+
+          <!-- (No diode needed for mechanical PP Float Switch) -->
+
+          <!-- ==================== MAIN COMPONENTS ==================== -->
+
+          <!-- 1. SMPS S-240-24 -->
+          <g class="comp" data-id="smps" data-layers="power,gnd,all">
+            <rect x="20" y="26" width="248" height="160" rx="12" fill="#e2e8f0" stroke="#475569" stroke-width="2.2" />
+            <circle cx="72" cy="78" r="32" fill="#cbd5e1" stroke="#64748b" stroke-width="1.5" />
+            <circle cx="72" cy="78" r="20" fill="none" stroke="#64748b" stroke-width="1.2" stroke-dasharray="4 3" />
+            <circle cx="72" cy="78" r="8" fill="#475569" />
+            <rect x="114" y="42" width="142" height="60" rx="6" fill="#0f172a" />
+            <text x="185" y="61" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700" class="mono">SMPS S-240-24</text>
+            <text x="185" y="78" text-anchor="middle" fill="#f87171" font-size="11" font-weight="800" class="mono">24V DC • 10A</text>
+            <text x="185" y="94" text-anchor="middle" fill="#94a3b8" font-size="9.5" class="mono">AC 220V → 3×V- | 3×V+</text>
+            <rect x="26" y="130" width="236" height="48" rx="5" fill="#0f172a" stroke="#64748b" />
+            <rect x="30" y="135" width="60" height="38" rx="3" fill="#1e293b" />
+            <text x="60" y="150" text-anchor="middle" fill="#fbbf24" font-size="9" font-weight="700" class="mono">220V AC</text>
+            <text x="60" y="166" text-anchor="middle" fill="#fde68a" font-size="9.5" font-weight="700" class="mono">L | N | ⏚</text>
+            <rect x="94" y="135" width="80" height="38" rx="3" fill="#1e293b" />
+            <text x="134" y="149" text-anchor="middle" fill="#94a3b8" font-size="8.5" font-weight="700" class="mono">3× V- (COM)</text>
+            <text x="134" y="166" text-anchor="middle" fill="#e2e8f0" font-size="9.5" font-weight="700" class="mono">-1 | -2 | -3</text>
+            <rect x="178" y="135" width="80" height="38" rx="3" fill="#3f1515" />
+            <text x="218" y="149" text-anchor="middle" fill="#fca5a5" font-size="8.5" font-weight="700" class="mono">3× V+ (+24V)</text>
+            <text x="218" y="166" text-anchor="middle" fill="#f87171" font-size="9.5" font-weight="700" class="mono">+1 | +2 | +3</text>
+          </g>
+
+          <!-- 2. ROCKER SW #1 & LM2596 #1, #2, #3 -->
+          <g class="comp" data-id="sw1" data-layers="power,all">
+            <rect x="112" y="268" width="166" height="50" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="2" />
+            <rect x="122" y="280" width="28" height="26" rx="4" fill="#ef4444" />
+            <text x="136" y="297" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800" class="mono">I/O</text>
+            <text x="214" y="289" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" class="mono">Rocker SW #1</text>
+            <text x="214" y="306" text-anchor="middle" fill="#cbd5e1" font-size="10" class="svg-label">فصل ESP32 والسينسورات</text>
+          </g>
+
+          <g class="comp" data-id="buck1" data-layers="power,gnd,all">
+          <g class="comp" data-id="buck2" data-layers="power,relays,sensors,gnd,all">
+            <rect x="65" y="625" width="185" height="86" rx="10" fill="#1e40af" stroke="#60a5fa" stroke-width="2" />
+            <text x="157" y="666" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="mono">LM2596S #1</text>
+            <text x="157" y="688" text-anchor="middle" fill="#fde047" font-size="9.6" font-weight="700" class="mono">24V → 5.0V (ESP32/Relays/MQ8)</text>
+          </g>
+          <g class="comp" data-id="buck3" data-layers="power,sensors,relays,gnd,all">
+            <rect x="65" y="790" width="185" height="86" rx="10" fill="#1e40af" stroke="#60a5fa" stroke-width="2" />
+            <text x="157" y="832" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="mono">LM2596S #2</text>
+            <text x="157" y="852" text-anchor="middle" fill="#fdba74" font-size="10.2" font-weight="700" class="mono">24V → 12.0V (Valve Only)</text>
+          </g>
+
+          <!-- 3. ESP32 38-Pin + Shield -->
+          <g class="comp" data-id="esp32" data-layers="power,sensors,relays,gnd,all">
+            <rect x="485" y="455" width="240" height="430" rx="14" fill="#0f172a" stroke="#38bdf8" stroke-width="2.4" />
+            <text x="545" y="473" text-anchor="middle" fill="#4ade80" font-size="9.8" font-weight="800" class="mono">G34(MQ8)</text>
+            <text x="615" y="473" text-anchor="middle" fill="#4ade80" font-size="9.8" font-weight="800" class="mono">G27(L1)</text>
+            <text x="685" y="473" text-anchor="middle" fill="#4ade80" font-size="9.8" font-weight="800" class="mono">G35(L2)</text>
+            <rect x="546" y="492" width="106" height="72" rx="8" fill="#cbd5e1" stroke="#64748b" stroke-width="1.5" />
+            <text x="599" y="523" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="800" class="mono">ESP-WROOM-32</text>
+            <text x="599" y="542" text-anchor="middle" fill="#334155" font-size="10" font-weight="700" class="mono">38-Pin + Shield</text>
+            <text x="496" y="499" fill="#fde047" font-size="11" font-weight="700" class="mono">5V / VIN</text>
+            <text x="496" y="546" fill="#22d3ee" font-size="11" font-weight="700" class="mono">3.3V</text>
+            <text x="496" y="606" fill="#4ade80" font-size="11" font-weight="700" class="mono">G18 (SCK)</text>
+            <text x="496" y="642" fill="#4ade80" font-size="11" font-weight="700" class="mono">G19 (SO)</text>
+            <text x="496" y="678" fill="#4ade80" font-size="11" font-weight="700" class="mono">G5  (CS)</text>
+            <text x="538" y="873" text-anchor="middle" fill="#94a3b8" font-size="11" font-weight="700" class="mono">GND</text>
+            <rect x="588" y="856" width="50" height="24" rx="4" fill="#94a3b8" stroke="#475569" />
+            <text x="613" y="872" text-anchor="middle" fill="#0f172a" font-size="10" font-weight="800" class="mono">USB</text>
+            <!-- Right Relay Control GPIOs -->
+            <text x="716" y="514" text-anchor="end" fill="#d8b4fe" font-size="10.2" font-weight="700" class="mono">G25 (Cell)</text>
+            <text x="716" y="744" text-anchor="end" fill="#d8b4fe" font-size="10.2" font-weight="700" class="mono">G32 (P1)</text>
+            <text x="716" y="784" text-anchor="end" fill="#d8b4fe" font-size="10.2" font-weight="700" class="mono">G33 (P2)</text>
+            <text x="716" y="824" text-anchor="end" fill="#d8b4fe" font-size="10.2" font-weight="700" class="mono">G26 (Valve)</text>
+            <text x="716" y="862" text-anchor="end" fill="#f472b6" font-size="10.2" font-weight="700" class="mono">G13 (PLC)</text>
+          </g>
+
+          <!-- 4. TOP 4 SENSORS -->
+          <g class="comp" data-id="max6675" data-layers="sensors,all">
+            <rect x="385" y="26" width="235" height="94" rx="10" fill="#0c4a6e" stroke="#38bdf8" stroke-width="2" />
+            <text x="502" y="54" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" class="mono">MAX6675 + K-Type</text>
+            <text x="502" y="75" text-anchor="middle" fill="#7dd3fc" font-size="11" class="svg-label">سينسور الحرارة (معاير 0.0)</text>
+            <text x="415" y="112" text-anchor="middle" fill="#22d3ee" font-size="9.5" font-weight="700" class="mono">3.3V</text>
+            <text x="455" y="112" text-anchor="middle" fill="#4ade80" font-size="9.5" font-weight="700" class="mono">SCK/SO/CS</text>
+            <text x="500" y="112" text-anchor="middle" fill="#94a3b8" font-size="9.5" font-weight="700" class="mono">GND</text>
+          </g>
+
+          <g class="comp" data-id="mq8" data-layers="sensors,all">
+            <rect x="705" y="26" width="230" height="94" rx="10" fill="#1e3a8a" stroke="#60a5fa" stroke-width="2" />
+            <circle cx="745" cy="64" r="22" fill="#cbd5e1" stroke="#94a3b8" stroke-width="2" />
+            <text x="745" y="68" text-anchor="middle" fill="#0f172a" font-size="9.5" font-weight="800" class="mono">MQ-8</text>
+            <text x="845" y="56" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="700" class="mono">MQ-8 (H2 Gas)</text>
+            <text x="845" y="76" text-anchor="middle" fill="#fde047" font-size="10.5" class="svg-label">سينسور الهيدروجين</text>
+            <text x="730" y="112" text-anchor="middle" fill="#94a3b8" font-size="9.5" font-weight="700" class="mono">GND</text>
+            <text x="775" y="112" text-anchor="middle" fill="#fde047" font-size="9.5" font-weight="700" class="mono">VCC 5V</text>
+            <text x="885" y="112" text-anchor="middle" fill="#4ade80" font-size="9.5" font-weight="700" class="mono">AO</text>
+          </g>
+
+          <g class="comp" data-id="level" data-layers="sensors,all">
+            <rect x="1055" y="26" width="320" height="94" rx="10" fill="#0f4c5c" stroke="#38bdf8" stroke-width="2" />
+            <!-- Float Switch Icon -->
+            <rect x="1084" y="42" width="12" height="46" rx="3" fill="#e2e8f0" />
+            <rect x="1076" y="56" width="28" height="22" rx="5" fill="#bae6fd" stroke="#0284c7" stroke-width="1.5" />
+            <text x="1240" y="53" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="mono">PP Float Switch (ZP4510)</text>
+            <text x="1240" y="73" text-anchor="middle" fill="#bae6fd" font-size="10.5" class="svg-label">عوامة مستوى المياه (مفتاح سلكين — بدون باور)</text>
+            <text x="1195" y="112" text-anchor="middle" fill="#4ade80" font-size="9.5" font-weight="700" class="mono">Wire 1 (GPIO 27)</text>
+            <text x="1335" y="112" text-anchor="middle" fill="#94a3b8" font-size="9.5" font-weight="700" class="mono">Wire 2 (GND)</text>
+          </g>
+
+          <!-- NEW SENSOR #4: Red Resistive Water Level / Leak Sensor -->
+          <g class="comp" data-id="water_red" data-layers="sensors,gnd,all">
+            <rect x="1485" y="26" width="225" height="94" rx="10" fill="#991b1b" stroke="#f87171" stroke-width="2.2" />
+            <!-- Gold trace stripes icon -->
+            <rect x="1500" y="42" width="38" height="44" rx="4" fill="#dc2626" stroke="#fca5a5" />
+            <line x1="1508" y1="47" x2="1508" y2="81" stroke="#fde047" stroke-width="2" />
+            <line x1="1516" y1="47" x2="1516" y2="81" stroke="#fde047" stroke-width="2" />
+            <line x1="1524" y1="47" x2="1524" y2="81" stroke="#fde047" stroke-width="2" />
+            <line x1="1532" y1="47" x2="1532" y2="81" stroke="#fde047" stroke-width="2" />
+            <text x="1624" y="54" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="mono">Water Level Sensor</text>
+            <text x="1624" y="74" text-anchor="middle" fill="#fecaca" font-size="10" class="mono">Supply Tank (Analog)</text>
+            <text x="1520" y="112" text-anchor="middle" fill="#22d3ee" font-size="9.5" font-weight="700" class="mono">+ (3.3V)</text>
+            <text x="1590" y="112" text-anchor="middle" fill="#4ade80" font-size="9.5" font-weight="700" class="mono">S (G35)</text>
+            <text x="1665" y="112" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-weight="700" class="mono">- (GND)</text>
+          </g>
+
+          <!-- 5. RELAY MODULES #1, #2, #3 -->
+          <g class="comp" data-id="relay1" data-layers="relays,power,gnd,all">
+            <rect x="855" y="450" width="240" height="215" rx="12" fill="#1e293b" stroke="#60a5fa" stroke-width="2.2" />
+            <text x="975" y="473" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="mono">Relay Module #1 (2-Ch 5V)</text>
+            <rect x="935" y="486" width="106" height="58" rx="6" fill="#2563eb" stroke="#93c5fd" />
+            <text x="988" y="510" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" class="svg-label">CH1: الخلية</text>
+            <text x="988" y="528" text-anchor="middle" fill="#dbeafe" font-size="9.5" class="mono">24V → SW2 → XL</text>
+            <rect x="935" y="562" width="106" height="58" rx="6" fill="#334155" stroke="#64748b" stroke-dasharray="4 3" />
+            <text x="988" y="586" text-anchor="middle" fill="#cbd5e1" font-size="11" font-weight="700" class="svg-label">CH2: احتياطي</text>
+            <text x="988" y="604" text-anchor="middle" fill="#94a3b8" font-size="9.5" class="mono">Unused (Spare)</text>
+            <text x="866" y="514" fill="#d8b4fe" font-size="10.5" font-weight="700" class="mono">IN1</text>
+            <text x="866" y="618" fill="#fde047" font-size="10.5" font-weight="700" class="mono">VCC 5V</text>
+            <text x="866" y="646" fill="#94a3b8" font-size="10.5" font-weight="700" class="mono">GND</text>
+            <rect x="1054" y="480" width="34" height="56" rx="4" fill="#15803d" />
+            <text x="1071" y="497" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">COM</text>
+            <text x="1071" y="526" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">NO</text>
+          </g>
+
+          <g class="comp" data-id="relay2" data-layers="relays,power,gnd,all">
+            <rect x="855" y="720" width="240" height="215" rx="12" fill="#1e293b" stroke="#60a5fa" stroke-width="2.2" />
+            <text x="975" y="743" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="mono">Relay Module #2 (2-Ch 5V)</text>
+            <rect x="935" y="756" width="106" height="58" rx="6" fill="#2563eb" stroke="#93c5fd" />
+            <text x="988" y="780" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" class="svg-label">CH3: طلمبة 1</text>
+            <text x="988" y="798" text-anchor="middle" fill="#dbeafe" font-size="9.5" class="mono">24V Pump #1</text>
+            <rect x="935" y="846" width="106" height="58" rx="6" fill="#2563eb" stroke="#93c5fd" />
+            <text x="988" y="870" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" class="svg-label">CH4: طلمبة 2</text>
+            <text x="988" y="888" text-anchor="middle" fill="#dbeafe" font-size="9.5" class="mono">24V Pump #2</text>
+            <text x="866" y="794" fill="#d8b4fe" font-size="10.5" font-weight="700" class="mono">IN1</text>
+            <text x="866" y="846" fill="#d8b4fe" font-size="10.5" font-weight="700" class="mono">IN2</text>
+            <text x="866" y="888" fill="#fde047" font-size="10.5" font-weight="700" class="mono">VCC 5V</text>
+            <text x="866" y="916" fill="#94a3b8" font-size="10.5" font-weight="700" class="mono">GND</text>
+            <rect x="1054" y="750" width="34" height="56" rx="4" fill="#15803d" />
+            <text x="1071" y="767" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">COM</text>
+            <text x="1071" y="796" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">NO</text>
+            <rect x="1054" y="864" width="34" height="60" rx="4" fill="#15803d" />
+            <text x="1071" y="884" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">COM</text>
+            <text x="1071" y="916" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">NO</text>
+          </g>
+
+          <!-- RELAY MODULE #3 (2-Ch 5V): IN1 = PLC Signal (G13), IN2 = 12V Solenoid Valve (G26) -->
+          <g class="comp" data-id="relay3" data-layers="relays,power,gnd,all">
+            <rect x="855" y="962" width="240" height="256" rx="12" fill="#1e293b" stroke="#60a5fa" stroke-width="2.2" />
+            <text x="975" y="984" text-anchor="middle" fill="#ffffff" font-size="11.5" font-weight="700" class="mono">Relay Module #3 (2-Ch 5V)</text>
+            <!-- CH5 (IN1): PLC Dry Contact -->
+            <rect x="935" y="996" width="106" height="64" rx="6" fill="#be185d" stroke="#f9a8d4" />
+            <text x="988" y="1022" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" class="svg-label">IN1: إشارة الـ PLC</text>
+            <text x="988" y="1042" text-anchor="middle" fill="#fce7f3" font-size="9" class="mono">Dry Contact (G13)</text>
+            <rect x="1054" y="996" width="34" height="64" rx="4" fill="#9d174d" />
+            <text x="1071" y="1016" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">COM</text>
+            <text x="1071" y="1048" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">NO</text>
+            <!-- CH6 (IN2): 12V Solenoid Valve -->
+            <rect x="935" y="1126" width="106" height="64" rx="6" fill="#ea580c" stroke="#fdba74" />
+            <text x="988" y="1152" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="700" class="svg-label">IN2: الفالف</text>
+            <text x="988" y="1172" text-anchor="middle" fill="#ffedd5" font-size="9" class="mono">12V Solenoid (G26)</text>
+            <rect x="1054" y="1126" width="34" height="64" rx="4" fill="#15803d" />
+            <text x="1071" y="1148" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">COM</text>
+            <text x="1071" y="1180" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700" class="mono">NO</text>
+            <!-- Left pins -->
+            <text x="866" y="1026" fill="#f472b6" font-size="10.5" font-weight="700" class="mono">IN1</text>
+            <text x="866" y="1138" fill="#d8b4fe" font-size="10.5" font-weight="700" class="mono">IN2</text>
+            <text x="866" y="1176" fill="#fde047" font-size="10.5" font-weight="700" class="mono">VCC 5V</text>
+            <text x="866" y="1204" fill="#94a3b8" font-size="10.5" font-weight="700" class="mono">GND</text>
+          </g>
+
+          <!-- 6. RIGHT COLUMN LOADS -->
+          <g class="comp" data-id="sw2" data-layers="power,relays,all">
+            <rect x="1295" y="425" width="185" height="50" rx="8" fill="#1e293b" stroke="#ef4444" stroke-width="2.2" />
+            <rect x="1306" y="437" width="28" height="26" rx="4" fill="#ef4444" />
+            <text x="1320" y="454" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="800" class="mono">I/O</text>
+            <text x="1406" y="446" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-weight="700" class="mono">Rocker SW #2</text>
+            <text x="1406" y="464" text-anchor="middle" fill="#fca5a5" font-size="10.5" class="svg-label">فصل الخلية فقط</text>
+          </g>
+
+          <g class="comp" data-id="xl4016" data-layers="power,gnd,all">
+            <rect x="1295" y="505" width="185" height="92" rx="10" fill="#14532d" stroke="#4ade80" stroke-width="2.2" />
+            <text x="1385" y="519" text-anchor="middle" fill="#fca5a5" font-size="9" font-weight="700" class="mono">IN+ (24V)</text>
+            <text x="1302" y="582" fill="#cbd5e1" font-size="9" font-weight="700" class="mono">IN-</text>
+            <text x="1474" y="538" text-anchor="end" fill="#fca5a5" font-size="9" font-weight="700" class="mono">OUT+</text>
+            <text x="1474" y="575" text-anchor="end" fill="#cbd5e1" font-size="9" font-weight="700" class="mono">OUT-</text>
+            <circle cx="1342" cy="552" r="16" fill="none" stroke="#d97706" stroke-width="6" />
+            <text x="1416" y="552" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="800" class="mono">XL4016E1</text>
+            <text x="1416" y="568" text-anchor="middle" fill="#bbf7d0" font-size="8.5" class="mono">لا توصل OUT- بالـ GND</text>
+          </g>
+
+          <g class="comp" data-id="cell" data-layers="power,all">
+            <rect x="1560" y="482" width="180" height="145" rx="14" fill="#0f172a" stroke="#ef4444" stroke-width="2.4" />
+            <circle cx="1650" cy="542" r="46" fill="none" stroke="#cbd5e1" stroke-width="4.5" />
+            <circle cx="1650" cy="542" r="32" fill="none" stroke="#94a3b8" stroke-width="4" />
+            <circle cx="1650" cy="542" r="18" fill="none" stroke="#cbd5e1" stroke-width="3.5" />
+            <text x="1650" y="546" text-anchor="middle" fill="#38bdf8" font-size="11" font-weight="800" class="mono">H2 / O2</text>
+            <text x="1650" y="614" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="svg-label">خلية الإلكتروليزر</text>
+          </g>
+
+          <g class="comp" data-id="fan" data-layers="relays,gnd,all">
+            <rect x="1295" y="642" width="230" height="84" rx="12" fill="#1e293b" stroke="#eab308" stroke-width="2.2" />
+            <circle cx="1342" cy="684" r="24" fill="#334155" stroke="#94a3b8" stroke-width="1.6" />
+            <path d="M 1342 666 L 1348 684 L 1342 702 L 1336 684 Z" fill="#eab308" />
+            <path d="M 1324 684 L 1342 678 L 1360 684 L 1342 690 Z" fill="#eab308" />
+            <text x="1445" y="678" text-anchor="middle" fill="#ffffff" font-size="12" font-weight="700" class="svg-label">مروحة التبريد (مباشر 5V)</text>
+            <text x="1445" y="698" text-anchor="middle" fill="#fde047" font-size="10.5" font-weight="700" class="mono">60×60mm • 5V Direct</text>
+          </g>
+
+          <g class="comp" data-id="pump1" data-layers="relays,power,gnd,all">
+            <rect x="1295" y="760" width="290" height="88" rx="12" fill="#172554" stroke="#60a5fa" stroke-width="2.2" />
+            <circle cx="1340" cy="804" r="22" fill="#2563eb" stroke="#93c5fd" stroke-width="2" />
+            <circle cx="1340" cy="804" r="7" fill="#dbeafe" />
+            <text x="1475" y="798" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="svg-label">طلمبة 1 — Peristaltic (24V)</text>
+            <text x="1475" y="818" text-anchor="middle" fill="#93c5fd" font-size="10.5" class="mono">Relay 3 NO (+24V) & GND</text>
+          </g>
+
+          <g class="comp" data-id="pump2" data-layers="relays,power,gnd,all">
+            <rect x="1295" y="882" width="290" height="88" rx="12" fill="#172554" stroke="#60a5fa" stroke-width="2.2" />
+            <circle cx="1340" cy="926" r="22" fill="#2563eb" stroke="#93c5fd" stroke-width="2" />
+            <circle cx="1340" cy="926" r="7" fill="#dbeafe" />
+            <text x="1475" y="920" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="svg-label">طلمبة 2 — Peristaltic (24V)</text>
+            <text x="1475" y="940" text-anchor="middle" fill="#93c5fd" font-size="10.5" class="mono">Relay 4 NO (+24V) & GND</text>
+          </g>
+
+          <!-- PLC INPUT INTERFACE (ISOLATED DRY CONTACT - ON RELAY #3 IN1) -->
+          <g class="comp" data-id="plc" data-layers="relays,all">
+            <rect x="1295" y="998" width="290" height="86" rx="12" fill="#500724" stroke="#f472b6" stroke-width="2.4" />
+            <rect x="1314" y="1018" width="48" height="46" rx="6" fill="#be185d" stroke="#fbcfe8" />
+            <text x="1338" y="1046" text-anchor="middle" fill="#ffffff" font-size="13" font-weight="800" class="mono">PLC</text>
+            <text x="1478" y="1028" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="svg-label">إشارة الـ PLC (معزولة تماماً)</text>
+            <text x="1478" y="1048" text-anchor="middle" fill="#fbcfe8" font-size="10" class="mono">Relay #3 IN1 • Dry Contact</text>
+            <text x="1478" y="1068" text-anchor="middle" fill="#f9a8d4" font-size="9.5" class="svg-label">لا تربط أرضي الـ PLC بأرضي الـ ESP32</text>
+          </g>
+
+          <!-- 12V SOLENOID VALVE (FPD-97 - ON RELAY #3 IN2) -->
+          <g class="comp" data-id="valve" data-layers="relays,power,gnd,all">
+            <rect x="1295" y="1126" width="290" height="92" rx="12" fill="#7c2d12" stroke="#fb923c" stroke-width="2.4" />
+            <rect x="1318" y="1146" width="38" height="32" rx="4" fill="#f59e0b" stroke="#fde68a" stroke-width="1.5" />
+            <rect x="1310" y="1178" width="54" height="18" rx="4" fill="#f8fafc" stroke="#94a3b8" />
+            <text x="1480" y="1162" text-anchor="middle" fill="#ffffff" font-size="12.5" font-weight="700" class="svg-label">Solenoid Valve (12V DC)</text>
+            <text x="1480" y="1182" text-anchor="middle" fill="#fed7aa" font-size="10.5" class="mono">FPD-97 • NC Water Valve</text>
+            <text x="1480" y="1202" text-anchor="middle" fill="#fdba74" font-size="9.5" class="mono">+12V (Relay #3 IN2) & GND</text>
+          </g>
+        </svg>
+  </div>
+</body>
+</html>
