@@ -12,7 +12,7 @@
 #include "cloud_config.h"
 #include "cloud_ca.h"
 
-constexpr uint32_t CLOUD_INTERVAL_MS = 250;
+constexpr uint32_t CLOUD_INTERVAL_MS = 1000;
 constexpr int64_t CLOUD_COMMAND_LIFETIME_MS = 15000;
 
 enum class CloudOp {
@@ -77,10 +77,9 @@ static int cloudHttp(const String &url, const char *verb, const String &payload,
   transport.setCACert(GOOGLE_ROOTS);
   transport.setHandshakeTimeout(4);
   HTTPClient http;
-  http.setConnectTimeout(3000);
-  http.setTimeout(3000);
-  String fullUrl = (strcmp(verb, "PUT") == 0) ? (url + "&print=silent") : url;
-  if (!http.begin(transport, fullUrl)) return -1;
+  http.setConnectTimeout(2500);
+  http.setTimeout(2500);
+  if (!http.begin(transport, url)) return -1;
   int status;
   if (strcmp(verb, "GET") == 0) {
     status = http.GET();
@@ -117,11 +116,10 @@ static String databaseUrl(const char *path, const String &token) {
 static void cloudWorker(void *) {
   String token;
   uint32_t signedInAt = 0;
-  uint32_t lastPublished = millis() - 1500;
+  uint32_t lastPublished = millis() - 2000;
   char lastQueued[37] = {};
   CloudAck pendingAck{};
   CloudSnapshot snapshot;
-
   for (;;) {
     vTaskDelay(pdMS_TO_TICKS(CLOUD_INTERVAL_MS));
     if (WiFi.status() != WL_CONNECTED || time(nullptr) < 1700000000) continue;
@@ -129,11 +127,9 @@ static void cloudWorker(void *) {
     if (!token.length() || millis() - signedInAt >= 3000000) {
       token = cloudSignIn();
       if (!token.length()) {
-        Serial.println("[Cloud] Sign-in failed, retrying in 5s...");
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(10000));
         continue;
       }
-      Serial.println("[Cloud] Signed in to Firebase OK.");
       signedInAt = millis();
     }
 
@@ -147,9 +143,9 @@ static void cloudWorker(void *) {
       String body, unused;
       serializeJson(doc, body);
       const int result = cloudHttp(databaseUrl("ack", token), "PUT", body, unused);
-      if (result == 200 || result == 204) {
+      if (result == 200) {
         pendingAck.id[0] = 0;
-        lastPublished = millis() - 1500;
+        lastPublished = millis() - 2000;
       }
       if (result == 401 || result == 403) { token = ""; continue; }
     }
@@ -173,27 +169,12 @@ static void cloudWorker(void *) {
           command.operation = operation;
           if (xQueueSend(cloudCommands, &command, 0) == pdTRUE) {
             memcpy(lastQueued, id, sizeof lastQueued);
-            vTaskDelay(pdMS_TO_TICKS(50));
-            if (xQueueReceive(cloudAcks, &newAck, 0) == pdTRUE) {
-              pendingAck = newAck;
-              JsonDocument ackDoc;
-              ackDoc["id"] = pendingAck.id;
-              ackDoc["session"] = cloudSession;
-              ackDoc["accepted"] = pendingAck.accepted;
-              String ackBody, ackUnused;
-              serializeJson(ackDoc, ackBody);
-              const int ackRes = cloudHttp(databaseUrl("ack", token), "PUT", ackBody, ackUnused);
-              if (ackRes == 200 || ackRes == 204) {
-                pendingAck.id[0] = 0;
-                lastPublished = millis() - 1500;
-              }
-            }
           }
         }
       }
     }
 
-    if (millis() - lastPublished >= 1500 && xQueuePeek(cloudSnapshots, &snapshot, 0) == pdTRUE) {
+    if (millis() - lastPublished >= 2000 && xQueuePeek(cloudSnapshots, &snapshot, 0) == pdTRUE) {
       JsonDocument doc;
       if (!deserializeJson(doc, snapshot.json)) {
         doc["session"] = cloudSession;
@@ -201,9 +182,8 @@ static void cloudWorker(void *) {
         String body, unused;
         serializeJson(doc, body);
         status = cloudHttp(databaseUrl("status", token), "PUT", body, unused);
-        if (status == 200 || status == 204) lastPublished = millis();
-        else if (status == 401 || status == 403) token = "";
-        else Serial.printf("[Cloud] Status PUT failed: %d\n", status);
+        if (status == 200) lastPublished = millis();
+        if (status == 401 || status == 403) token = "";
       }
     }
   }

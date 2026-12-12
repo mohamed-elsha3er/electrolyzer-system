@@ -1052,14 +1052,16 @@ void loop() {
     static int printDiv = 0;
     if (++printDiv >= 2) { // Print to Serial every 1s
       printDiv = 0;
-      Serial.printf("T:%.1fC | Water:%s | H2:%.0fppm (V=%.2f) | Tank ADC:%d Valve:%s | Cell:%s P1:%s P2:%s | %s\n",
+      Serial.printf("T:%.1fC | Water:%s | H2:%.0fppm (V=%.2f) | Tank ADC:%d Valve:%s | Cell:%s P1:%s P2:%s | WiFi:%d NTP:%s | %s\n",
                     currentTempC,
                     waterLevelKnown ? (waterOK ? "OK" : "LOW") : "PENDING",
                     currentH2ppm, mq8_Vao,
-                    tankAdc, tankRefill.timedOut() ? "TIMEOUT" : (tankRefill.opened() ? "OPEN" : "CLOSED"),
+                    tankAdc, tankRefill.timedOut() ? "TIMEOUT" : (relayValveState ? "OPEN" : "CLOSED"),
                     relayCellState ? "ON" : "OFF",
                     relayPump1State ? "ON" : "OFF",
                     relayPump2State ? "ON" : "OFF",
+                    (int)WiFi.status(),
+                    (time(nullptr) >= 1700000000) ? "OK" : "WAIT",
                     faultReason.c_str());
     }
   }
