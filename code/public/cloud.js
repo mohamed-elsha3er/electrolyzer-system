@@ -4,7 +4,7 @@ import {
   signInWithEmailAndPassword, signOut
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
-  getDatabase, ref, onValue
+  getDatabase, ref, onValue, get, remove
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-database.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -14,6 +14,7 @@ const db = getDatabase(app);
 const statusPath = ref(db, "electrolyzer/status");
 const requestPath = ref(db, "electrolyzer/request");
 const ackPath = ref(db, "electrolyzer/ack");
+const historyPath = ref(db, "electrolyzer/history");
 const operations = {
   "/api/cell?on=1": "start",
   "/api/cell?on=0": "stop",
@@ -43,6 +44,12 @@ let serverOffset = null;
 let status = null;
 let ack = null;
 let listeners = [];
+const authCallbacks = [];
+
+export function onAuthChange(cb) {
+  authCallbacks.push(cb);
+  cb(Boolean(auth.currentUser));
+}
 
 onValue(ref(db, ".info/connected"), snap => { gatewayConnected = snap.val() === true; });
 onValue(ref(db, ".info/serverTimeOffset"), snap => { serverOffset = snap.val(); });
@@ -54,6 +61,7 @@ onAuthStateChanged(auth, user => {
   form.hidden = Boolean(user);
   signOutButton.hidden = !user;
   feedback.textContent = "";
+  authCallbacks.forEach(cb => cb(Boolean(user)));
   if (!user) return;
   const denied = () => { feedback.textContent = "الحساب غير مصرح له بالوصول"; };
   listeners.push(onValue(statusPath, snap => { status = snap.val(); }, denied));
@@ -128,4 +136,17 @@ export async function dashboardRequest(url) {
     await wait(200);
   }
   throw new Error("لم يصل تأكيد من وحدة التحكم. تحقق من حالة الخلية قبل إعادة المحاولة");
+}
+
+export async function fetchHistoryRecords() {
+  if (!auth.currentUser) throw new Error("يرجى تسجيل الدخول أولاً");
+  const snap = await get(historyPath);
+  if (!snap.exists()) return [];
+  const raw = snap.val();
+  return Object.values(raw).sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+
+export async function clearHistoryRecords() {
+  if (!auth.currentUser) throw new Error("يرجى تسجيل الدخول أولاً");
+  await remove(historyPath);
 }

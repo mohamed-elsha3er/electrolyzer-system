@@ -13,6 +13,7 @@
 #include "cloud_ca.h"
 
 constexpr uint32_t CLOUD_INTERVAL_MS = 1000;
+constexpr uint32_t HISTORY_INTERVAL_MS = 10000;
 constexpr int64_t CLOUD_COMMAND_LIFETIME_MS = 15000;
 
 enum class CloudOp {
@@ -22,7 +23,7 @@ enum class CloudOp {
   ValveAuto, ValveManual, ValveOpen, ValveClose
 };
 
-struct CloudSnapshot { char json[768]; };
+struct CloudSnapshot { char json[1024]; };
 struct CloudCommand {
   char id[37];
   CloudOp operation;
@@ -117,6 +118,7 @@ static void cloudWorker(void *) {
   String token;
   uint32_t signedInAt = 0;
   uint32_t lastPublished = millis() - 2000;
+  uint32_t lastHistoryLogged = millis() - HISTORY_INTERVAL_MS;
   char lastQueued[37] = {};
   CloudAck pendingAck{};
   CloudSnapshot snapshot;
@@ -184,6 +186,29 @@ static void cloudWorker(void *) {
         status = cloudHttp(databaseUrl("status", token), "PUT", body, unused);
         if (status == 200) lastPublished = millis();
         if (status == 401 || status == 403) token = "";
+
+        if (token.length() && millis() - lastHistoryLogged >= HISTORY_INTERVAL_MS) {
+          JsonDocument hdoc;
+          hdoc["ts"][".sv"] = "timestamp";
+          hdoc["session"] = cloudSession;
+          hdoc["temp"] = doc["temp"];
+          hdoc["h2"] = doc["h2"];
+          hdoc["v"] = doc["voltage"];
+          hdoc["i"] = doc["current"];
+          hdoc["p"] = doc["power"];
+          hdoc["waterOK"] = doc["waterOK"];
+          hdoc["tankAdc"] = doc["tankAdc"];
+          hdoc["cell"] = doc["cell"];
+          hdoc["p1"] = doc["p1"];
+          hdoc["p2"] = doc["p2"];
+          hdoc["valve"] = doc["valve"];
+          hdoc["fault"] = doc["fault"];
+          String hbody, hresp;
+          serializeJson(hdoc, hbody);
+          int hstatus = cloudHttp(databaseUrl("history", token), "POST", hbody, hresp);
+          if (hstatus == 200) lastHistoryLogged = millis();
+          if (hstatus == 401 || hstatus == 403) token = "";
+        }
       }
     }
   }

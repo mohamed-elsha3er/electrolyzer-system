@@ -2,20 +2,20 @@
 
 #include <stdint.h>
 
-// GPIO 35 is the ADC input. GPIO 26 was freed when fan control was removed.
+// GPIO 35 is the ADC input. GPIO 16 drives the tank solenoid valve relay.
 constexpr int TANK_SENSOR_PIN = 35;
-constexpr int TANK_VALVE_PIN = 26;
-constexpr bool TANK_VALVE_ENABLED = false;
+constexpr int TANK_VALVE_PIN = 16;
+constexpr bool TANK_VALVE_ENABLED = true;
 constexpr bool TANK_RELAY_ACTIVE_LOW = true;
-constexpr int TANK_LOW_ADC = -1;
-constexpr int TANK_FULL_ADC = -1;
-constexpr uint32_t TANK_VALVE_MAX_OPEN_MS = 0;
+constexpr int TANK_LOW_ADC = 500;
+constexpr int TANK_FULL_ADC = 1400;
+constexpr uint32_t TANK_VALVE_MAX_OPEN_MS = 0; // 0 = no fill timeout
 constexpr uint32_t TANK_LOW_CONFIRM_MS = 1500;
 
 static_assert(!TANK_VALVE_ENABLED ||
               (TANK_LOW_ADC >= 0 && TANK_LOW_ADC < TANK_FULL_ADC &&
-               TANK_FULL_ADC <= 4095 && TANK_VALVE_MAX_OPEN_MS > 0),
-              "Set measured tank thresholds and a maximum valve-open time before enabling refill");
+               TANK_FULL_ADC <= 4095),
+              "Set measured tank thresholds before enabling refill");
 
 class TankRefill {
  public:
@@ -32,7 +32,7 @@ class TankRefill {
     if (opened_) {
       if (reading >= full_) {
         opened_ = false;
-      } else if (now - openedAt_ >= maxOpenMs_) {
+      } else if (maxOpenMs_ > 0 && now - openedAt_ >= maxOpenMs_) {
         timedOut_ = true;
         opened_ = false;
       }

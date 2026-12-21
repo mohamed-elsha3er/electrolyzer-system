@@ -67,6 +67,12 @@
     #cloud-login form[hidden] { display: none; }
     #cloud-login label { display: grid; min-width: 0; gap: 4px; flex: 1 1 150px; font-size: .85rem; color: var(--muted); font-weight: 600; }
     #cloud-login input { min-width: 0; padding: 9px 10px; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
+    .sessions { margin-top: 12px; display: grid; gap: 8px; }
+    .session-item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fbfdfd; }
+    .session-info { display: grid; gap: 3px; }
+    .session-title { font-weight: 750; font-size: .95rem; }
+    .session-meta { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .session-btn { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
     @media (max-width: 420px) { .gauges { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -115,13 +121,25 @@
           <text x="150" y="43" class="scale">Sensor</text>
         </svg>
         <div class="value" id="level">—</div>
-        <div class="sub">Capacitive level sensor</div>
+        <div class="sub">PP float switch (auto Pump 1)</div>
       </div>
       <div class="gauge">
         <span>Supply tank</span>
         <svg viewBox="0 0 200 118" id="g-tank" aria-hidden="true"></svg>
         <div class="value" id="tank-adc">—</div>
         <div class="sub" id="tank-valve">Valve —</div>
+      </div>
+      <div class="gauge">
+        <span>Cell voltage (G36)</span>
+        <svg viewBox="0 0 200 118" id="g-volt" aria-hidden="true"></svg>
+        <div class="value" id="volt">—</div>
+        <div class="sub" id="power">Power —</div>
+      </div>
+      <div class="gauge">
+        <span>Cell current (G39)</span>
+        <svg viewBox="0 0 200 118" id="g-curr" aria-hidden="true"></svg>
+        <div class="value" id="curr">—</div>
+        <div class="sub">ACS712 · Limit 10 A</div>
       </div>
     </div>
   </section>
@@ -186,6 +204,19 @@
     </div>
   </section>
 
+  <section aria-labelledby="log-heading">
+    <h2 id="log-heading">Sessions &amp; data log (every 10s)</h2>
+    <div class="panel">
+      <div class="actions">
+        <button type="button" id="download-csv" class="start">Download all (.csv)</button>
+        <button type="button" id="refresh-log">Refresh sessions</button>
+        <button type="button" id="clear-log">Clear log</button>
+      </div>
+      <p id="log-feedback" class="feedback" role="status"></p>
+      <div id="sessions-list" class="sessions"></div>
+    </div>
+  </section>
+
   <section aria-labelledby="service-heading">
     <h2 id="service-heading">Maintenance and alarms</h2>
     <div class="actions">
@@ -196,7 +227,7 @@
   </section>
 </main>
 <script type="module">
-  import { dashboardRequest } from "./cloud.js";
+  import { dashboardRequest, fetchHistoryRecords, clearHistoryRecords, onAuthChange } from "./cloud.js";
   const el = id => document.getElementById(id);
   const onOff = on => on ? 'On' : 'Off';
   const C = { teal: '#00806a', amber: '#d98e04', red: '#c0302a', track: '#e9efee', grey: '#9aa7ab' };
@@ -247,6 +278,8 @@
   const gTemp = makeGauge('g-temp', 0, 100, [[0, 50, C.teal], [50, 80, C.amber], [80, 100, C.red]], ['0 °C', '100 °C']);
   const gH2   = makeGauge('g-h2', 0, 2000, [[0, 500, C.teal], [500, 1500, C.amber], [1500, 10000, C.red]], ['0', '2000 ppm']);
   const gTank = makeGauge('g-tank', 0, 4095, [[0, 1200, C.red], [1200, 2500, C.amber], [2500, 4095, C.teal]], ['0', '4095']);
+  const gVolt = makeGauge('g-volt', 0, 25, [[0, 15, C.teal], [15, 22, C.amber], [22, 25, C.red]], ['0 V', '25 V']);
+  const gCurr = makeGauge('g-curr', 0, 10, [[0, 6, C.teal], [6, 8.5, C.amber], [8.5, 10, C.red]], ['0 A', '10 A']);
 
   function setToggle(id, on) {
     el(id).textContent = onOff(on);
@@ -308,6 +341,14 @@
     el('tank-valve').textContent = data.tankValveTimeout ? 'Valve: Fill timeout'
       : !data.tankValveEnabled ? 'Valve: Disabled'
       : data.tankValveOpen ? 'Valve: Open' : 'Valve: Closed';
+
+    const vValid = typeof data.volt === 'number';
+    const cValid = typeof data.curr === 'number';
+    el('volt').textContent = vValid ? data.volt.toFixed(2) + ' V' : '—';
+    el('power').textContent = (typeof data.power === 'number') ? 'Power ' + data.power.toFixed(1) + ' W' : 'Power —';
+    setGauge(gVolt, vValid ? data.volt : 0, vValid);
+    el('curr').textContent = cValid ? data.curr.toFixed(2) + ' A' : '—';
+    setGauge(gCurr, cValid ? data.curr : 0, cValid);
 
     setToggle('cell', data.rCell);
     setToggle('auto', data.autoRefill);
@@ -375,6 +416,212 @@
   document.querySelectorAll('[data-command]').forEach(button => {
     button.addEventListener('click', () => sendCommand(button));
   });
+
+  const csvCell = v => {
+    const s = v === undefined || v === null ? '' : String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+
+  const fmtDuration = sec => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    if (h > 0) return `${h}h ${m}m ${s}s`;
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  };
+
+  const fmtHms = sec => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return [h, m, s].map(v => String(v).padStart(2, '0')).join(':');
+  };
+
+  function groupSessions(rows) {
+    const sessions = [];
+    const GAP_MS = 60000;
+    let cur = null;
+    for (const r of rows) {
+      const ts = r.ts || 0;
+      const sid = r.session || '';
+      const newSession = !cur ||
+        (sid && cur.sid && sid !== cur.sid) ||
+        (ts - cur.endTs > GAP_MS);
+      if (newSession) {
+        cur = { index: sessions.length + 1, sid, startTs: ts, endTs: ts, rows: [] };
+        sessions.push(cur);
+      }
+      cur.endTs = ts;
+      cur.rows.push(r);
+    }
+    for (const s of sessions) {
+      s.durationSec = Math.max(0, Math.round((s.endTs - s.startTs) / 1000));
+      let cellOnSec = 0;
+      for (let k = 0; k < s.rows.length; k++) {
+        if (s.rows[k].cell) {
+          const dt = k + 1 < s.rows.length ? Math.min(30, Math.max(0, (s.rows[k + 1].ts - s.rows[k].ts) / 1000)) : 10;
+          cellOnSec += dt;
+        }
+      }
+      s.cellOnSec = Math.round(cellOnSec);
+      const dStart = new Date(s.startTs);
+      const dEnd = new Date(s.endTs);
+      s.dateStr = s.startTs ? dStart.toLocaleDateString('en-CA') : 'Unknown';
+      s.startTime = s.startTs ? dStart.toLocaleTimeString('en-GB', { hour12: false }) : '—';
+      s.endTime = s.endTs ? dEnd.toLocaleTimeString('en-GB', { hour12: false }) : '—';
+    }
+    return sessions;
+  }
+
+  function downloadCsvForSessions(sessions, filename) {
+    const header = [
+      'Session', 'Date', 'Time', 'Elapsed', 'Session_Duration',
+      'Temp_C', 'Voltage_V', 'Current_A', 'Power_W',
+      'H2_ppm', 'Water_OK', 'Tank_ADC', 'Cell_ON', 'Pump1_ON', 'Pump2_ON', 'Valve_Open', 'Status'
+    ];
+    const lines = [header.join(',')];
+    let totalRows = 0;
+    for (const s of sessions) {
+      const durStr = fmtHms(s.durationSec);
+      for (const r of s.rows) {
+        const d = r.ts ? new Date(r.ts) : null;
+        const dateStr = d ? d.toLocaleDateString('en-CA') : '';
+        const timeStr = d ? d.toLocaleTimeString('en-GB', { hour12: false }) : '';
+        const elapsedSec = r.ts && s.startTs ? Math.round((r.ts - s.startTs) / 1000) : 0;
+        lines.push([
+          `Session ${s.index}`,
+          dateStr,
+          timeStr,
+          fmtHms(elapsedSec),
+          durStr,
+          typeof r.temp === 'number' ? r.temp.toFixed(2) : '',
+          typeof r.v === 'number' ? r.v.toFixed(2) : '',
+          typeof r.i === 'number' ? r.i.toFixed(2) : '',
+          typeof r.p === 'number' ? r.p.toFixed(2) : '',
+          typeof r.h2 === 'number' ? Math.round(r.h2) : '',
+          r.waterOK ? 'OK' : 'LOW',
+          r.tankAdc ?? '',
+          r.cell ? 'ON' : 'OFF',
+          r.p1 ? 'ON' : 'OFF',
+          r.p2 ? 'ON' : 'OFF',
+          r.valve ? 'OPEN' : 'CLOSED',
+          r.fault || 'OK'
+        ].map(csvCell).join(','));
+        totalRows++;
+      }
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return totalRows;
+  }
+
+  let cachedSessions = [];
+
+  async function refreshSessions(silent = false) {
+    const list = el('sessions-list');
+    const fb = el('log-feedback');
+    if (!silent) fb.textContent = 'Loading sessions...';
+    try {
+      const rows = await fetchHistoryRecords();
+      cachedSessions = groupSessions(rows);
+      list.innerHTML = '';
+      if (!cachedSessions.length) {
+        fb.textContent = 'No logged sessions yet (ESP32 logs every 10 seconds when online).';
+        return;
+      }
+      fb.textContent = `${cachedSessions.length} session(s) · ${rows.length} total readings`;
+      // Show newest session first
+      [...cachedSessions].reverse().forEach(s => {
+        const item = document.createElement('div');
+        item.className = 'session-item';
+        const info = document.createElement('div');
+        info.className = 'session-info';
+        const title = document.createElement('div');
+        title.className = 'session-title';
+        title.textContent = `Session ${s.index} · ${s.dateStr}`;
+        const meta = document.createElement('div');
+        meta.className = 'session-meta';
+        meta.textContent = `${s.startTime} → ${s.endTime} · Duration: ${fmtDuration(s.durationSec)} · Cell ON: ${fmtDuration(s.cellOnSec)} (${s.rows.length} pts)`;
+        info.append(title, meta);
+        const dlBtn = document.createElement('button');
+        dlBtn.type = 'button';
+        dlBtn.className = 'session-btn';
+        dlBtn.textContent = 'Excel (.csv)';
+        dlBtn.addEventListener('click', () => {
+          const fname = `electrolyzer_session${s.index}_${s.dateStr}_${s.startTime.replace(/:/g, '-')}.csv`;
+          const n = downloadCsvForSessions([s], fname);
+          fb.textContent = `Downloaded Session ${s.index} (${n} rows)`;
+        });
+        item.append(info, dlBtn);
+        list.appendChild(item);
+      });
+    } catch (error) {
+      if (!silent) fb.textContent = error.message || 'Could not load sessions';
+    }
+  }
+
+  el('refresh-log').addEventListener('click', () => refreshSessions(false));
+
+  el('download-csv').addEventListener('click', async () => {
+    const btn = el('download-csv');
+    const fb = el('log-feedback');
+    btn.disabled = true;
+    try {
+      await refreshSessions(true);
+      if (!cachedSessions.length) {
+        fb.textContent = 'No logged records yet (ESP32 logs every 10 seconds when online).';
+        return;
+      }
+      const now = new Date();
+      const stamp = now.toLocaleDateString('en-CA') + '_' +
+                    String(now.getHours()).padStart(2, '0') + '-' +
+                    String(now.getMinutes()).padStart(2, '0');
+      const filename = `electrolyzer_all_sessions_${stamp}.csv`;
+      const n = downloadCsvForSessions(cachedSessions, filename);
+      fb.textContent = `Downloaded ${cachedSessions.length} session(s), ${n} rows (${filename})`;
+    } catch (error) {
+      fb.textContent = error.message || 'Could not download history log';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  el('clear-log').addEventListener('click', async () => {
+    if (!confirm('Clear all saved history records in Firebase? Download the Excel sheet first if you need them.')) return;
+    const btn = el('clear-log');
+    const fb = el('log-feedback');
+    btn.disabled = true;
+    try {
+      await clearHistoryRecords();
+      cachedSessions = [];
+      el('sessions-list').innerHTML = '';
+      fb.textContent = 'History log cleared.';
+    } catch (error) {
+      fb.textContent = error.message || 'Could not clear history log';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  onAuthChange(signedIn => {
+    if (signedIn) refreshSessions(true);
+    else {
+      cachedSessions = [];
+      el('sessions-list').innerHTML = '';
+      el('log-feedback').textContent = '';
+    }
+  });
+
   poll();
   setInterval(poll, 1000);
 </script>

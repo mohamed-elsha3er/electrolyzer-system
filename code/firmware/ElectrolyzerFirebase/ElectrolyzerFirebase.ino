@@ -31,8 +31,10 @@ const int PIN_MAX_CS      = 5;
 const int PIN_MAX_SO      = 19;
 const int PIN_MAX_SCK     = 18;
 
-const int PIN_MQ8_AO      = 34; // ADC1 (Safe with Wi-Fi)
-const int PIN_LEVEL       = 27; // INPUT_PULLUP (LOW = Water OK, HIGH = Low Water / Disconnected)
+const int PIN_MQ8_AO          = 34; // ADC1 (Safe with Wi-Fi)
+const int PIN_VOLTAGE_SENSOR  = 36; // VP - ADC1_CH0 (Safe with Wi-Fi; NOTE: G14 is ADC2 & blocked by Wi-Fi!)
+const int PIN_CURRENT_SENSOR  = 39; // VN - ADC1_CH3 (Safe with Wi-Fi; NOTE: G21 has NO ADC on ESP32!)
+const int PIN_LEVEL           = 27; // INPUT_PULLUP (LOW = Water OK, HIGH = Low Water / Disconnected)
 
 // Active-LOW relay outputs
 const int PIN_RELAY_CELL  = 25; // Relay 1: Electrolyzer Power
@@ -68,7 +70,13 @@ const uint32_t PUMP2_OFF_MS       = 180000;
 const uint32_t MANUAL_PUMP1_MAX_RUN_MS  = 120000; // Manual Pump 1 auto-stops after 2 min
 const uint32_t MANUAL_PUMP2_MAX_RUN_MS  = 600000; // Manual Pump 2 auto-stops after 10 min
 const uint32_t MANUAL_VALVE_MAX_OPEN_MS = 300000; // Manual Tank Valve auto-closes after 5 min
-const bool MANUAL_PUMP1_STOP_WHEN_FULL  = true;   // Manual Pump 1 stops once level reads OK
+const bool MANUAL_PUMP1_STOP_WHEN_FULL  = false;  // Allow manual Pump 1 testing anytime
+
+// Voltage Sensor (0-25V module, 5:1 divider) & Current Sensor (ACS712-30A + 10k/10k divider)
+const float VOLTAGE_DIVIDER_RATIO     = 5.0;   // 30k/7.5k standard 0-25V sensor module
+const float VOLTAGE_CAL_MULT          = 1.09;  // Calibrated against multimeter (3.00V @ 1.48 -> 2.20V actual)
+const float ACS712_DIVIDER_RATIO      = 2.0;   // 10k/10k divider to protect ESP32 3.3V pin
+const float ACS712_SENSITIVITY_V_A    = 0.066; // 0.066 V/A for ACS712-30A (66 mV/A)
 
 // Wi-Fi Access Point Credentials
 const char* AP_SSID = "Electrolyzer-Control";
@@ -94,6 +102,12 @@ float mq8_R0            = 10.0;
 float mq8_Vao           = 0.0;
 float mq8_Rs            = 100.0;
 float currentH2ppm      = 0.0;
+float cellVoltageV      = 0.0;
+float cellCurrentA      = 0.0;
+float cellPowerW        = 0.0;
+float rawPinV_mV        = 0.0;
+float rawPinI_mV        = 0.0;
+float acs712ZeroPinV    = 1.25; // Raw ESP32 pin voltage at 0 A with 10k/10k divider (~1.25V)
 uint32_t bootMs         = 0;
 
 // Control & Safety States
@@ -235,12 +249,69 @@ bool calibrateMQ8CleanAir() {
   return false;
 }
 
+void updateVoltageAndCurrent() {
+  uint32_t sumV_mV = 0;
+  uint32_t sumI_mV = 0;
+  for (int i = 0; i < 64; i++) {
+    sumV_mV += analogReadMilliVolts(PIN_VOLTAGE_SENSOR);
+    sumI_mV += analogReadMilliVolts(PIN_CURRENT_SENSOR);
+    delayMicroseconds(300);
+  }
+  rawPinV_mV = sumV_mV / 64.0f;
+  rawPinI_mV = sumI_mV / 64.0f;
+
+  float pinV = rawPinV_mV / 1000.0f;
+  float vNew = pinV * VOLTAGE_DIVIDER_RATIO * VOLTAGE_CAL_MULT;
+  if (!relayCellState || vNew < 0.25f) {
+    cellVoltageV = 0.0f;
+  } else {
+    cellVoltageV = (cellVoltageV < 0.1f) ? vNew : (cellVoltageV * 0.65f + vNew * 0.35f);
+  }
+
+  float pinI = rawPinI_mV / 1000.0f;
+  if (!relayCellState) {
+    // Cell relay is OFF -> zero current flows; smoothly track 0 A baseline
+    if (pinI > 0.60f && pinI < 1.90f) {
+      acs712ZeroPinV = (acs712ZeroPinV * 0.85f) + (pinI * 0.15f);
+    }
+    cellCurrentA = 0.0f;
+  } else if (pinI < 0.20f) {
+    cellCurrentA = 0.0f;
+  } else {
+    float deltaV = fabs(pinI - acs712ZeroPinV) * ACS712_DIVIDER_RATIO;
+    float iNew = deltaV / ACS712_SENSITIVITY_V_A;
+    if (iNew < 0.25f) iNew = 0.0f; // Filter ACS712-30A noise floor (~16 mV)
+    cellCurrentA = (cellCurrentA < 0.1f) ? iNew : (cellCurrentA * 0.65f + iNew * 0.35f);
+  }
+  cellPowerW = cellVoltageV * cellCurrentA;
+}
+
+void calibrateACS712Zero() {
+  uint32_t sumI_mV = 0;
+  for (int i = 0; i < 64; i++) {
+    sumI_mV += analogReadMilliVolts(PIN_CURRENT_SENSOR);
+    delay(2);
+  }
+  float pin0 = (sumI_mV / 64.0f) / 1000.0f;
+  if (pin0 > 0.60f && pin0 < 1.90f) {
+    acs712ZeroPinV = pin0;
+  } else {
+    acs712ZeroPinV = 1.25f;
+  }
+  Serial.printf("ACS712-30A Zero Cal: pin0=%.3fV (expected ~1.25V with 10k/10k)\n", acs712ZeroPinV);
+}
+
 // ======================= 6. CONTROL & SAFETY ENGINE =======================
 void evaluateSafetyAndOutputs() {
   const uint32_t now = millis();
   const bool warmupDone = (now - bootMs) > MQ8_WARMUP_MS;
   const bool wasCellRunning = relayCellState;
   const bool refillNeeded = waterLevelKnown && !waterOK;
+
+  // Auto-clear refill timeout once water level recovers to OK
+  if (waterLevelKnown && waterOK && pump1TimeoutFault) {
+    pump1TimeoutFault = false;
+  }
 
   // Pause at the upper limit and wait for a valid reading at the lower limit.
   if (!tempSensorFault) {
@@ -258,7 +329,10 @@ void evaluateSafetyAndOutputs() {
     faultReason = "TEMP_SENSOR_FAULT (Check MAX6675)";
   }
 
-  // --- Relay 3: Pump 1 ---
+  // --- Cell Relay (Independent of float switch; only thermal pause / hard emergency stops it) ---
+  relayCellState = cellRequested && !thermalPaused && !emergencyLatched;
+
+  // --- Relay 3: Pump 1 (Auto-refills on LOW float switch ONLY while cell is running) ---
   if (pump1Manual) {
     bool wantPump1 = pump1ManualOn && !emergencyLatched &&
                      !(MANUAL_PUMP1_STOP_WHEN_FULL && waterLevelKnown && waterOK);
@@ -269,9 +343,8 @@ void evaluateSafetyAndOutputs() {
     if (!wantPump1) pump1ManualOn = false;
     relayPump1State = wantPump1;
   } else {
-    // Auto: refills only while the confirmed level is low and a run is requested.
-    const bool refillAllowed = cellRequested && refillNeeded &&
-                               !thermalPaused && !emergencyLatched && !pump1TimeoutFault;
+    // Auto: turns ON Pump 1 when water level is LOW while cell is ON; turns OFF when cell is OFF
+    const bool refillAllowed = relayCellState && refillNeeded && !emergencyLatched && !pump1TimeoutFault;
     if (!refillAllowed) {
       manualPump1 = false;
     }
@@ -282,33 +355,24 @@ void evaluateSafetyAndOutputs() {
         wantPump1 = false;
         manualPump1 = false;
         pump1TimeoutFault = true;
-        cellRequested = false;
       }
     }
     relayPump1State = wantPump1;
   }
 
-  // An active auto refill can keep a running cell on. Starting still requires water OK.
-  const bool continuingDuringRefill = wasCellRunning && relayPump1State && !pump1Manual;
-  relayCellState = cellRequested && waterLevelKnown &&
-                   !thermalPaused && !emergencyLatched && !pump1TimeoutFault &&
-                   (waterOK || continuingDuringRefill);
-
   if (!emergencyLatched) {
-    if (pump1TimeoutFault) {
-      faultReason = "PUMP1_REFILL_TIMEOUT (Check Water Tank)";
-    } else if (thermalPaused) {
+    if (thermalPaused) {
       faultReason = "THERMAL_PAUSE";
-    } else if (!waterLevelKnown) {
-      faultReason = "WATER_LEVEL_PENDING";
+    } else if (pump1TimeoutFault) {
+      faultReason = "PUMP1_REFILL_TIMEOUT (Check Water Tank)";
     } else if (relayPump1State && !pump1Manual) {
       faultReason = "REFILLING";
     } else {
-      faultReason = waterOK ? "OK" : "LOW_WATER_INHIBIT";
+      faultReason = "OK";
     }
   }
 
-  // --- Relay 4: Pump 2 ---
+  // --- Relay 4: Pump 2 (Turns OFF when cell is OFF) ---
   if (pump2Manual) {
     bool wantPump2 = pump2ManualOn && !emergencyLatched;
     if (wantPump2) {
@@ -330,7 +394,7 @@ void evaluateSafetyAndOutputs() {
     }
   }
 
-  // --- Supply Tank Valve ---
+  // --- Supply Tank Valve (Turns OFF when cell is OFF in Auto mode) ---
   if (valveManual) {
     bool wantValve = valveManualOn && TANK_VALVE_ENABLED && !emergencyLatched;
     if (wantValve) {
@@ -340,7 +404,7 @@ void evaluateSafetyAndOutputs() {
     if (!wantValve) valveManualOn = false;
     relayValveState = wantValve;
   } else {
-    tankRefill.update(now, tankAdc, !TANK_VALVE_ENABLED || tankAdc < 0 || emergencyLatched);
+    tankRefill.update(now, tankAdc, !relayCellState || !TANK_VALVE_ENABLED || tankAdc < 0 || emergencyLatched);
     relayValveState = tankRefill.opened();
   }
   writeTankValve(relayValveState);
@@ -357,6 +421,11 @@ int64_t lastStopAt = 0;
 void setCellRequested(bool requested) {
   cellRequested = requested;
   if (!requested) {
+    // Stopping the cell shuts down all pumps and valve too
+    manualPump1 = false;
+    pump1ManualOn = false;
+    pump2ManualOn = false;
+    valveManualOn = false;
     lastStopAt = cloudClockMs();
     evaluateSafetyAndOutputs();
   }
@@ -466,13 +535,25 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
           <text x="150" y="43" class="scale">Sensor</text>
         </svg>
         <div class="value" id="level">—</div>
-        <div class="sub">Capacitive level sensor</div>
+        <div class="sub">PP float switch (auto Pump 1)</div>
       </div>
       <div class="gauge">
         <span>Supply tank</span>
         <svg viewBox="0 0 200 118" id="g-tank" aria-hidden="true"></svg>
         <div class="value" id="tank-adc">—</div>
         <div class="sub" id="tank-valve">Valve —</div>
+      </div>
+      <div class="gauge">
+        <span>Cell voltage (G36)</span>
+        <svg viewBox="0 0 200 118" id="g-volt" aria-hidden="true"></svg>
+        <div class="value" id="volt">—</div>
+        <div class="sub" id="power">Power —</div>
+      </div>
+      <div class="gauge">
+        <span>Cell current (G39)</span>
+        <svg viewBox="0 0 200 118" id="g-curr" aria-hidden="true"></svg>
+        <div class="value" id="curr">—</div>
+        <div class="sub">ACS712 · Limit 10 A</div>
       </div>
     </div>
   </section>
@@ -597,6 +678,8 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   const gTemp = makeGauge('g-temp', 0, 100, [[0, 50, C.teal], [50, 80, C.amber], [80, 100, C.red]], ['0 °C', '100 °C']);
   const gH2   = makeGauge('g-h2', 0, 2000, [[0, 500, C.teal], [500, 1500, C.amber], [1500, 10000, C.red]], ['0', '2000 ppm']);
   const gTank = makeGauge('g-tank', 0, 4095, [[0, 1200, C.red], [1200, 2500, C.amber], [2500, 4095, C.teal]], ['0', '4095']);
+  const gVolt = makeGauge('g-volt', 0, 25, [[0, 15, C.teal], [15, 22, C.amber], [22, 25, C.red]], ['0 V', '25 V']);
+  const gCurr = makeGauge('g-curr', 0, 10, [[0, 6, C.teal], [6, 8.5, C.amber], [8.5, 10, C.red]], ['0 A', '10 A']);
 
   function setToggle(id, on) {
     el(id).textContent = onOff(on);
@@ -658,6 +741,14 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     el('tank-valve').textContent = data.tankValveTimeout ? 'Valve: Fill timeout'
       : !data.tankValveEnabled ? 'Valve: Disabled'
       : data.tankValveOpen ? 'Valve: Open' : 'Valve: Closed';
+
+    const vValid = typeof data.volt === 'number';
+    const cValid = typeof data.curr === 'number';
+    el('volt').textContent = vValid ? data.volt.toFixed(2) + ' V' : '—';
+    el('power').textContent = (typeof data.power === 'number') ? 'Power ' + data.power.toFixed(1) + ' W' : 'Power —';
+    setGauge(gVolt, vValid ? data.volt : 0, vValid);
+    el('curr').textContent = cValid ? data.curr.toFixed(2) + ' A' : '—';
+    setGauge(gCurr, cValid ? data.curr : 0, cValid);
 
     setToggle('cell', data.rCell);
     setToggle('auto', data.autoRefill);
@@ -750,6 +841,9 @@ String controllerStatusJson() {
   json += "\"gasWarning\":false,";
   json += "\"fault\":\"" + faultReason + "\"";
   json += ",\"tankAdc\":" + String(tankAdc);
+  json += ",\"volt\":" + String(cellVoltageV, 2);
+  json += ",\"curr\":" + String(cellCurrentA, 2);
+  json += ",\"power\":" + String(cellPowerW, 2);
   json += ",\"tankValveEnabled\":" + String(TANK_VALVE_ENABLED ? "true" : "false");
   json += ",\"tankValveOpen\":" + String(relayValveState ? "true" : "false");
   json += ",\"tankValveTimeout\":" + String(tankRefill.timedOut() ? "true" : "false");
@@ -991,8 +1085,13 @@ void setup() {
   levelChangeMs = millis();
   analogReadResolution(12);
   pinMode(TANK_SENSOR_PIN, INPUT);
+  pinMode(PIN_VOLTAGE_SENSOR, INPUT);
+  pinMode(PIN_CURRENT_SENSOR, INPUT);
   analogSetPinAttenuation(TANK_SENSOR_PIN, ADC_11db);
   analogSetPinAttenuation(PIN_MQ8_AO, ADC_11db);
+  analogSetPinAttenuation(PIN_VOLTAGE_SENSOR, ADC_11db);
+  analogSetPinAttenuation(PIN_CURRENT_SENSOR, ADC_11db);
+  calibrateACS712Zero();
 
   const bool localApEnabled = strlen(LOCAL_AP_PASSWORD) >= 12 &&
                               strcmp(LOCAL_AP_PASSWORD, "CHANGE_ME") != 0;
@@ -1033,6 +1132,7 @@ void loop() {
     updateWaterLevel();
     sampleTankLevel();
     updateMQ8();
+    updateVoltageAndCurrent();
     evaluateSafetyAndOutputs();
     handleCloudCommand();
     if (cloudSnapshots) {
@@ -1047,10 +1147,11 @@ void loop() {
     static int printDiv = 0;
     if (++printDiv >= 2) { // Print to Serial every 1s
       printDiv = 0;
-      Serial.printf("T:%.1fC | Water:%s | H2:%.0fppm (V=%.2f) | Tank ADC:%d Valve:%s | Cell:%s P1:%s P2:%s | %s\n",
+      Serial.printf("T:%.1fC | Water:%s | V:%.2fV(%.0fmV) I:%.2fA(%.0fmV) P:%.1fW | H2:%.0fppm | Tank:%d Valve:%s | Cell:%s P1:%s P2:%s | %s\n",
                     currentTempC,
                     waterLevelKnown ? (waterOK ? "OK" : "LOW") : "PENDING",
-                    currentH2ppm, mq8_Vao,
+                    cellVoltageV, rawPinV_mV, cellCurrentA, rawPinI_mV, cellPowerW,
+                    currentH2ppm,
                     tankAdc, tankRefill.timedOut() ? "TIMEOUT" : (tankRefill.opened() ? "OPEN" : "CLOSED"),
                     relayCellState ? "ON" : "OFF",
                     relayPump1State ? "ON" : "OFF",
