@@ -118,7 +118,10 @@ static void cloudWorker(void *) {
   String token;
   uint32_t signedInAt = 0;
   uint32_t lastPublished = millis() - 2000;
-  uint32_t lastHistoryLogged = millis() - HISTORY_INTERVAL_MS;
+  uint32_t lastHistoryLogged = 0;
+  bool wasCellActive = false;
+  uint32_t runCounter = 0;
+  char runSession[44] = {};
   char lastQueued[37] = {};
   CloudAck pendingAck{};
   CloudSnapshot snapshot;
@@ -187,10 +190,24 @@ static void cloudWorker(void *) {
         if (status == 200) lastPublished = millis();
         if (status == 401 || status == 403) token = "";
 
-        if (token.length() && millis() - lastHistoryLogged >= HISTORY_INTERVAL_MS) {
+        const bool cellActive = doc["cell"] | false;
+        bool shouldLogNow = false;
+        if (cellActive) {
+          if (!wasCellActive) {
+            // Cell just started -> begin a fresh session and log immediately
+            runCounter++;
+            snprintf(runSession, sizeof runSession, "%s_r%lu", cloudSession, (unsigned long)runCounter);
+            shouldLogNow = true;
+          } else if (millis() - lastHistoryLogged >= HISTORY_INTERVAL_MS) {
+            shouldLogNow = true;
+          }
+        }
+        wasCellActive = cellActive;
+
+        if (token.length() && shouldLogNow && runSession[0]) {
           JsonDocument hdoc;
           hdoc["ts"][".sv"] = "timestamp";
-          hdoc["session"] = cloudSession;
+          hdoc["session"] = runSession;
           hdoc["temp"] = doc["temp"];
           hdoc["h2"] = doc["h2"];
           hdoc["v"] = doc["voltage"];
