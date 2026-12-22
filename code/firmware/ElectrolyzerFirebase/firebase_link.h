@@ -190,7 +190,7 @@ static void cloudWorker(void *) {
         if (status == 200) lastPublished = millis();
         if (status == 401 || status == 403) token = "";
 
-        const bool cellActive = doc["cell"] | false;
+        const bool cellActive = doc["rCell"] | false;
         bool shouldLogNow = false;
         if (cellActive) {
           if (!wasCellActive) {
@@ -210,15 +210,15 @@ static void cloudWorker(void *) {
           hdoc["session"] = runSession;
           hdoc["temp"] = doc["temp"];
           hdoc["h2"] = doc["h2"];
-          hdoc["v"] = doc["voltage"];
-          hdoc["i"] = doc["current"];
+          hdoc["v"] = doc["volt"];
+          hdoc["i"] = doc["curr"];
           hdoc["p"] = doc["power"];
           hdoc["waterOK"] = doc["waterOK"];
           hdoc["tankAdc"] = doc["tankAdc"];
-          hdoc["cell"] = doc["cell"];
-          hdoc["p1"] = doc["p1"];
-          hdoc["p2"] = doc["p2"];
-          hdoc["valve"] = doc["valve"];
+          hdoc["cell"] = doc["rCell"];
+          hdoc["p1"] = doc["rP1"];
+          hdoc["p2"] = doc["rP2"];
+          hdoc["valve"] = doc["tankValveOpen"];
           hdoc["fault"] = doc["fault"];
           String hbody, hresp;
           serializeJson(hdoc, hbody);

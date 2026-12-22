@@ -110,6 +110,66 @@ float rawPinI_mV        = 0.0;
 float acs712ZeroPinV    = 1.25; // Raw ESP32 pin voltage at 0 A with 10k/10k divider (~1.25V)
 uint32_t bootMs         = 0;
 
+// Local offline session logger (stores up to 600 points = 100 min @ 10s interval in RAM)
+constexpr uint16_t LOCAL_LOG_MAX         = 600;
+constexpr uint32_t LOCAL_LOG_INTERVAL_MS = 10000;
+struct LocalLogEntry {
+  uint16_t session;
+  uint32_t uptimeSec;
+  uint32_t epochSec; // 0 when offline (browser computes local date/time from uptimeSec!)
+  float    tempC;
+  float    voltV;
+  float    currA;
+  uint16_t h2Ppm;
+  uint16_t tankAdc;
+  uint8_t  flags;    // b0:waterOK b1:cell b2:p1 b3:p2 b4:valve b5:emergency
+};
+LocalLogEntry localLog[LOCAL_LOG_MAX];
+uint16_t localLogHead       = 0;
+uint16_t localLogCount      = 0;
+uint16_t localSessionNum    = 0;
+bool     localWasCellActive = false;
+uint32_t lastLocalLogMs     = 0;
+
+void recordLocalLogIfNeeded() {
+  const uint32_t now = millis();
+  bool shouldRecord = false;
+  if (relayCellState) {
+    if (!localWasCellActive) {
+      localSessionNum++;
+      shouldRecord = true;
+    } else if (now - lastLocalLogMs >= LOCAL_LOG_INTERVAL_MS) {
+      shouldRecord = true;
+    }
+  }
+  localWasCellActive = relayCellState;
+  if (!shouldRecord) return;
+
+  lastLocalLogMs = now;
+  uint16_t idx = (localLogHead + localLogCount) % LOCAL_LOG_MAX;
+  if (localLogCount < LOCAL_LOG_MAX) {
+    localLogCount++;
+  } else {
+    localLogHead = (localLogHead + 1) % LOCAL_LOG_MAX;
+  }
+  LocalLogEntry &e = localLog[idx];
+  e.session   = localSessionNum;
+  e.uptimeSec = now / 1000;
+  time_t tNow = time(nullptr);
+  e.epochSec  = (tNow >= 1700000000) ? (uint32_t)tNow : 0;
+  e.tempC     = currentTempC;
+  e.voltV     = cellVoltageV;
+  e.currA     = cellCurrentA;
+  e.h2Ppm     = (uint16_t)constrain((int)roundf(currentH2ppm), 0, 65535);
+  e.tankAdc   = (uint16_t)constrain(tankAdc, 0, 4095);
+  e.flags     = (waterOK ? 1 : 0) |
+                (relayCellState ? 2 : 0) |
+                (relayPump1State ? 4 : 0) |
+                (relayPump2State ? 8 : 0) |
+                (relayValveState ? 16 : 0) |
+                (emergencyLatched ? 32 : 0);
+}
+
 // Control & Safety States
 bool cellRequested      = false; // User wants cell ON (starts OFF for safety!)
 bool autoRefillEnabled  = true;  // Auto-refill while a run is requested
@@ -497,6 +557,12 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .hint { color: var(--muted); font-size: .82rem; margin: 8px 0 2px; }
     .feedback { color: var(--muted); font-size: .88rem; margin: 8px 0 0; }
     .feedback:empty { display: none; }
+    .sessions { margin-top: 12px; display: grid; gap: 8px; }
+    .session-item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fbfdfd; }
+    .session-info { display: grid; gap: 3px; }
+    .session-title { font-weight: 750; font-size: .95rem; }
+    .session-meta { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+    .session-btn { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
     @media (max-width: 420px) { .gauges { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -615,6 +681,19 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
         <button type="button" class="stop" data-command="/api/valve?on=0">Close valve</button>
       </div>
       <p class="hint" id="valve-hint"></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="log-heading">
+    <h2 id="log-heading">Local sessions &amp; Excel log (every 10s)</h2>
+    <div class="panel">
+      <div class="actions">
+        <button type="button" id="download-csv" class="start">Download all (.csv)</button>
+        <button type="button" id="refresh-log">Refresh sessions</button>
+        <button type="button" id="clear-log">Clear log</button>
+      </div>
+      <p id="log-feedback" class="feedback" role="status"></p>
+      <div id="sessions-list" class="sessions"></div>
     </div>
   </section>
 
@@ -816,7 +895,134 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
   document.querySelectorAll('[data-command]').forEach(button => {
     button.addEventListener('click', () => sendCommand(button));
   });
+
+  const csvCell = v => {
+    const s = v === undefined || v === null ? '' : String(v);
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const fmtDuration = sec => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h > 0 ? `${h}h ${m}m ${s}s` : (m > 0 ? `${m}m ${s}s` : `${s}s`);
+  };
+  const fmtHms = sec => {
+    sec = Math.max(0, Math.round(sec));
+    return [Math.floor(sec / 3600), Math.floor((sec % 3600) / 60), sec % 60].map(v => String(v).padStart(2, '0')).join(':');
+  };
+
+  let cachedSessions = [];
+  function groupLocalSessions(payload) {
+    const nowMs = Date.now();
+    const nowUp = payload.nowUp || 0;
+    const rows = (payload.rows || []).map(r => {
+      const ts = r.ts > 0 ? r.ts * 1000 : (nowMs - Math.max(0, nowUp - r.up) * 1000);
+      const f = r.f || 0;
+      return {
+        sid: r.s, ts, temp: r.temp, v: r.v, i: r.i, p: +(r.v * r.i).toFixed(2),
+        h2: r.h2, tankAdc: r.tank,
+        waterOK: !!(f & 1), cell: !!(f & 2), p1: !!(f & 4), p2: !!(f & 8), valve: !!(f & 16),
+        fault: (f & 32) ? 'EMERGENCY' : 'OK'
+      };
+    });
+    const map = new Map();
+    for (const r of rows) {
+      if (!map.has(r.sid)) map.set(r.sid, { index: r.sid, startTs: r.ts, endTs: r.ts, rows: [] });
+      const s = map.get(r.sid);
+      if (r.ts < s.startTs) s.startTs = r.ts;
+      if (r.ts > s.endTs) s.endTs = r.ts;
+      s.rows.push(r);
+    }
+    const sessions = [...map.values()];
+    for (const s of sessions) {
+      s.durationSec = Math.max(0, Math.round((s.endTs - s.startTs) / 1000));
+      const dS = new Date(s.startTs), dE = new Date(s.endTs);
+      s.dateStr = dS.toLocaleDateString('en-CA');
+      s.startTime = dS.toLocaleTimeString('en-GB', { hour12: false });
+      s.endTime = dE.toLocaleTimeString('en-GB', { hour12: false });
+    }
+    return sessions;
+  }
+
+  function downloadCsvForSessions(sessions, filename) {
+    const header = ['Session','Date','Time','Elapsed','Session_Duration','Temp_C','Voltage_V','Current_A','Power_W','H2_ppm','Water_OK','Tank_ADC','Cell_ON','Pump1_ON','Pump2_ON','Valve_Open','Status'];
+    const lines = [header.join(',')];
+    let n = 0;
+    for (const s of sessions) {
+      const durStr = fmtHms(s.durationSec);
+      for (const r of s.rows) {
+        const d = new Date(r.ts);
+        const elapsed = Math.round((r.ts - s.startTs) / 1000);
+        lines.push([
+          `Session ${s.index}`, d.toLocaleDateString('en-CA'), d.toLocaleTimeString('en-GB', { hour12: false }),
+          fmtHms(elapsed), durStr, r.temp.toFixed(2), r.v.toFixed(2), r.i.toFixed(2), r.p.toFixed(2),
+          r.h2, r.waterOK ? 'OK' : 'LOW', r.tankAdc, r.cell ? 'ON' : 'OFF', r.p1 ? 'ON' : 'OFF',
+          r.p2 ? 'ON' : 'OFF', r.valve ? 'OPEN' : 'CLOSED', r.fault
+        ].map(csvCell).join(','));
+        n++;
+      }
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    return n;
+  }
+
+  async function refreshSessions(silent = false) {
+    const list = el('sessions-list'), fb = el('log-feedback');
+    if (!silent) fb.textContent = 'Loading local sessions...';
+    try {
+      const resp = await fetch('/api/history', { cache: 'no-store' });
+      if (!resp.ok) throw new Error();
+      const payload = await resp.json();
+      cachedSessions = groupLocalSessions(payload);
+      list.innerHTML = '';
+      if (!cachedSessions.length) {
+        fb.textContent = 'No local sessions yet (starts automatically when cell turns ON).';
+        return;
+      }
+      fb.textContent = `${cachedSessions.length} session(s) · ${(payload.rows || []).length} readings stored on ESP32`;
+      [...cachedSessions].reverse().forEach(s => {
+        const item = document.createElement('div'); item.className = 'session-item';
+        const info = document.createElement('div'); info.className = 'session-info';
+        const title = document.createElement('div'); title.className = 'session-title';
+        title.textContent = `Session ${s.index} · ${s.dateStr}`;
+        const meta = document.createElement('div'); meta.className = 'session-meta';
+        meta.textContent = `${s.startTime} → ${s.endTime} · Duration: ${fmtDuration(s.durationSec)} (${s.rows.length} pts)`;
+        info.append(title, meta);
+        const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'session-btn'; btn.textContent = 'Excel (.csv)';
+        btn.addEventListener('click', () => {
+          const fname = `electrolyzer_local_s${s.index}_${s.dateStr}_${s.startTime.replace(/:/g, '-')}.csv`;
+          const n = downloadCsvForSessions([s], fname);
+          fb.textContent = `Downloaded Session ${s.index} (${n} rows)`;
+        });
+        item.append(info, btn); list.appendChild(item);
+      });
+    } catch {
+      if (!silent) fb.textContent = 'Could not load local history';
+    }
+  }
+
+  el('refresh-log').addEventListener('click', () => refreshSessions(false));
+  el('download-csv').addEventListener('click', async () => {
+    await refreshSessions(true);
+    if (!cachedSessions.length) return;
+    const now = new Date();
+    const stamp = now.toLocaleDateString('en-CA') + '_' + String(now.getHours()).padStart(2,'0') + '-' + String(now.getMinutes()).padStart(2,'0');
+    const fname = `electrolyzer_local_all_${stamp}.csv`;
+    const n = downloadCsvForSessions(cachedSessions, fname);
+    el('log-feedback').textContent = `Downloaded ${cachedSessions.length} session(s), ${n} rows (${fname})`;
+  });
+  el('clear-log').addEventListener('click', async () => {
+    if (!confirm('Clear all local history stored on ESP32?')) return;
+    await fetch('/api/history_clear', { cache: 'no-store' });
+    cachedSessions = []; el('sessions-list').innerHTML = '';
+    el('log-feedback').textContent = 'Local history cleared.';
+  });
+
   poll();
+  refreshSessions(true);
   setInterval(poll, 1000);
 </script>
 </body>
@@ -1063,6 +1269,34 @@ void setupWebRoutes() {
     server.send(200, "text/plain", "RESET");
   });
 
+  server.on("/api/history", []() {
+    server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    server.send(200, "application/json", "");
+    String hdr = "{\"nowUp\":" + String(millis() / 1000) + ",\"rows\":[";
+    server.sendContent(hdr);
+    for (uint16_t k = 0; k < localLogCount; k++) {
+      const LocalLogEntry &e = localLog[(localLogHead + k) % LOCAL_LOG_MAX];
+      char row[140];
+      snprintf(row, sizeof row,
+               "%s{\"s\":%u,\"up\":%lu,\"ts\":%lu,\"temp\":%.2f,\"v\":%.2f,\"i\":%.2f,\"h2\":%u,\"tank\":%u,\"f\":%u}",
+               (k > 0 ? "," : ""),
+               (unsigned)e.session,
+               (unsigned long)e.uptimeSec,
+               (unsigned long)e.epochSec,
+               e.tempC, e.voltV, e.currA,
+               (unsigned)e.h2Ppm, (unsigned)e.tankAdc, (unsigned)e.flags);
+      server.sendContent(row);
+    }
+    server.sendContent("]}");
+    server.sendContent("");
+  });
+
+  server.on("/api/history_clear", []() {
+    localLogHead = 0;
+    localLogCount = 0;
+    server.send(200, "text/plain", "OK");
+  });
+
   server.begin();
 }
 
@@ -1134,6 +1368,7 @@ void loop() {
     updateMQ8();
     updateVoltageAndCurrent();
     evaluateSafetyAndOutputs();
+    recordLocalLogIfNeeded();
     handleCloudCommand();
     if (cloudSnapshots) {
       const String status = controllerStatusJson();
