@@ -74,7 +74,7 @@ const bool MANUAL_PUMP1_STOP_WHEN_FULL  = false;  // Allow manual Pump 1 testing
 
 // Voltage Sensor (0-25V module, 5:1 divider) & Current Sensor (ACS712-30A + 10k/10k divider)
 const float VOLTAGE_DIVIDER_RATIO     = 5.0;   // 30k/7.5k standard 0-25V sensor module
-const float VOLTAGE_CAL_MULT          = 1.09;  // Calibrated against multimeter (3.00V @ 1.48 -> 2.20V actual)
+const float VOLTAGE_CAL_MULT          = 2.89;  // Calibrated against multimeter (1.05V @ 1.09 -> 2.78V actual)
 const float ACS712_DIVIDER_RATIO      = 2.0;   // 10k/10k divider to protect ESP32 3.3V pin
 const float ACS712_SENSITIVITY_V_A    = 0.066; // 0.066 V/A for ACS712-30A (66 mV/A)
 
