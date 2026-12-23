@@ -131,6 +131,34 @@ uint16_t localSessionNum    = 0;
 bool     localWasCellActive = false;
 uint32_t lastLocalLogMs     = 0;
 
+// Control & Safety States
+bool cellRequested      = false; // User wants cell ON (starts OFF for safety!)
+bool autoRefillEnabled  = true;  // Auto-refill while a run is requested
+bool manualPump1        = false; // Legacy auto-mode refill trigger
+bool pump1Manual        = false; // false = Auto, true = Manual
+bool pump2Manual        = false;
+bool valveManual        = false;
+bool pump1ManualOn      = false;
+bool pump2ManualOn      = false;
+bool valveManualOn      = false;
+uint32_t pump2ManualStartMs = 0;
+uint32_t valveManualStartMs = 0;
+
+bool emergencyLatched   = false;
+bool thermalPaused      = false;
+String faultReason      = "OK";
+
+bool relayCellState     = false;
+bool relayPump1State    = false;
+bool relayPump2State    = false;
+bool relayValveState    = false;
+
+uint32_t pump1StartMs   = 0;
+uint32_t pump2PhaseStartMs = 0;
+bool pump1TimeoutFault  = false;
+int tankAdc = -1;
+TankRefill tankRefill(TANK_LOW_ADC, TANK_FULL_ADC, TANK_VALVE_MAX_OPEN_MS);
+
 void recordLocalLogIfNeeded() {
   const uint32_t now = millis();
   bool shouldRecord = false;
@@ -169,34 +197,6 @@ void recordLocalLogIfNeeded() {
                 (relayValveState ? 16 : 0) |
                 (emergencyLatched ? 32 : 0);
 }
-
-// Control & Safety States
-bool cellRequested      = false; // User wants cell ON (starts OFF for safety!)
-bool autoRefillEnabled  = true;  // Auto-refill while a run is requested
-bool manualPump1        = false; // Legacy auto-mode refill trigger
-bool pump1Manual        = false; // false = Auto, true = Manual
-bool pump2Manual        = false;
-bool valveManual        = false;
-bool pump1ManualOn      = false;
-bool pump2ManualOn      = false;
-bool valveManualOn      = false;
-uint32_t pump2ManualStartMs = 0;
-uint32_t valveManualStartMs = 0;
-
-bool emergencyLatched   = false;
-bool thermalPaused      = false;
-String faultReason      = "OK";
-
-bool relayCellState     = false;
-bool relayPump1State    = false;
-bool relayPump2State    = false;
-bool relayValveState    = false;
-
-uint32_t pump1StartMs   = 0;
-uint32_t pump2PhaseStartMs = 0;
-bool pump1TimeoutFault  = false;
-int tankAdc = -1;
-TankRefill tankRefill(TANK_LOW_ADC, TANK_FULL_ADC, TANK_VALVE_MAX_OPEN_MS);
 
 // ======================= 4. RELAY HELPER (SAFE BOOT) =======================
 void writeRelayPin(int pin, bool on) {
