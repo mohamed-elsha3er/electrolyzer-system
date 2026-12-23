@@ -147,6 +147,8 @@ uint32_t valveManualStartMs = 0;
 bool emergencyLatched   = false;
 bool thermalPaused      = false;
 String faultReason      = "OK";
+String savedWifiSsid    = "";
+String savedWifiPass    = "";
 
 bool relayCellState     = false;
 bool relayPump1State    = false;
@@ -570,6 +572,9 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     .session-title { font-weight: 750; font-size: .95rem; }
     .session-meta { color: var(--muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
     .session-btn { min-height: 36px; padding: 6px 12px; font-size: .85rem; }
+    .wifi-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+    .wifi-form label { display: grid; gap: 4px; flex: 1 1 160px; font-size: .84rem; color: var(--muted); font-weight: 650; }
+    .wifi-form input { min-width: 0; padding: 9px 10px; font: inherit; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; background: var(--white); }
     @media (max-width: 420px) { .gauges { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -701,6 +706,19 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
       </div>
       <p id="log-feedback" class="feedback" role="status"></p>
       <div id="sessions-list" class="sessions"></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="wifi-heading">
+    <h2 id="wifi-heading">Wi-Fi &amp; Global Cloud setup</h2>
+    <div class="panel">
+      <div class="row"><span>Cloud Wi-Fi status</span><strong class="pump-state" id="wifi-state">Checking...</strong></div>
+      <form id="wifi-form" class="wifi-form">
+        <label>Wi-Fi Name (SSID)<input id="wifi-ssid" name="ssid" type="text" required autocomplete="off" placeholder="Enter Wi-Fi name"></label>
+        <label>Wi-Fi Password<input id="wifi-pass" name="pass" type="password" autocomplete="off" placeholder="Enter password"></label>
+        <button type="submit" id="wifi-save" class="start">Save &amp; Connect</button>
+      </form>
+      <p id="wifi-feedback" class="feedback" role="status"></p>
     </div>
   </section>
 
@@ -1028,9 +1046,55 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(
     el('log-feedback').textContent = 'Local history cleared.';
   });
 
+  let wifiPrefilled = false;
+  async function refreshWifiStatus() {
+    try {
+      const r = await fetch('/api/wifi_status', { cache: 'no-store' });
+      if (!r.ok) return;
+      const w = await r.json();
+      const st = el('wifi-state');
+      if (w.connected) {
+        st.textContent = (w.ntp ? 'Connected · Cloud ready (' : 'Connected · Syncing time (') + w.ip + ')';
+        st.dataset.on = 'true';
+      } else {
+        st.textContent = w.ssid ? ('Disconnected (' + w.ssid + ')') : 'Not configured';
+        st.dataset.on = 'false';
+      }
+      if (!wifiPrefilled && w.ssid) {
+        el('wifi-ssid').value = w.ssid;
+        wifiPrefilled = true;
+      }
+    } catch {}
+  }
+
+  el('wifi-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const ssid = el('wifi-ssid').value.trim();
+    const pass = el('wifi-pass').value;
+    if (!ssid) return;
+    const btn = el('wifi-save'), fb = el('wifi-feedback');
+    btn.disabled = true;
+    fb.textContent = 'Saving and connecting to ' + ssid + '...';
+    try {
+      const body = new URLSearchParams({ ssid, pass });
+      const resp = await fetch('/api/wifi', { method: 'POST', body });
+      if (!resp.ok) throw new Error();
+      fb.textContent = 'Saved! Connecting to ' + ssid + ' (global cloud ready in ~5-10s)...';
+      el('wifi-pass').value = '';
+      setTimeout(refreshWifiStatus, 2500);
+      setTimeout(refreshWifiStatus, 6000);
+    } catch {
+      fb.textContent = 'Could not save Wi-Fi credentials.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   poll();
   refreshSessions(true);
+  refreshWifiStatus();
   setInterval(poll, 1000);
+  setInterval(refreshWifiStatus, 4000);
 </script>
 </body>
 </html>
@@ -1304,6 +1368,36 @@ void setupWebRoutes() {
     server.send(200, "text/plain", "OK");
   });
 
+  server.on("/api/wifi_status", []() {
+    JsonDocument doc;
+    doc["ssid"] = savedWifiSsid;
+    doc["connected"] = (WiFi.status() == WL_CONNECTED);
+    doc["ip"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : "";
+    doc["ntp"] = (time(nullptr) >= 1700000000);
+    String out;
+    serializeJson(doc, out);
+    server.send(200, "application/json", out);
+  });
+
+  server.on("/api/wifi", HTTP_POST, []() {
+    String ssid = server.arg("ssid");
+    String pass = server.arg("pass");
+    ssid.trim();
+    if (!ssid.length() || ssid.length() > 64) {
+      server.send(400, "text/plain", "Invalid SSID");
+      return;
+    }
+    savedWifiSsid = ssid;
+    savedWifiPass = pass;
+    prefs.begin("elec", false);
+    prefs.putString("wifi_ssid", savedWifiSsid);
+    prefs.putString("wifi_pass", savedWifiPass);
+    prefs.end();
+    Serial.printf(">> Wi-Fi updated from Local AP: SSID='%s' -> reconnecting...\n", savedWifiSsid.c_str());
+    reconnectCloudWifi(savedWifiSsid.c_str(), savedWifiPass.c_str());
+    server.send(200, "text/plain", "OK");
+  });
+
   server.begin();
 }
 
@@ -1315,10 +1409,16 @@ void setup() {
   delay(300);
   bootMs = millis();
 
-  // Load saved MQ-8 R0 from flash
+  // Load saved MQ-8 R0 and Wi-Fi credentials from flash
   prefs.begin("elec", true);
   mq8_R0 = prefs.getFloat("mq8_r0", 10.0);
+  savedWifiSsid = prefs.getString("wifi_ssid", "");
+  savedWifiPass = prefs.getString("wifi_pass", "");
   prefs.end();
+  if (!savedWifiSsid.length()) {
+    savedWifiSsid = WIFI_SSID;
+    savedWifiPass = WIFI_PASSWORD;
+  }
 
   thermoCouple.begin();
   pinMode(PIN_LEVEL, INPUT_PULLUP);
@@ -1341,7 +1441,7 @@ void setup() {
     setupWebRoutes();
     Serial.println("Local dashboard ready at http://192.168.4.1");
   }
-  startCloudLink();
+  startCloudLink(savedWifiSsid.c_str(), savedWifiPass.c_str());
 
   Serial.printf("Loaded MQ8_R0 = %.4f\n", mq8_R0);
   Serial.println("Serial Cmds: 's'=Start/Stop Cell | 'c'=Calibrate MQ-8 | 'r'=Reset Alarm");

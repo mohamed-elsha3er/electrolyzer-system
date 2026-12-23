@@ -231,8 +231,16 @@ static void cloudWorker(void *) {
   }
 }
 
-static void startCloudLink() {
-  if (strcmp(WIFI_SSID, "YOUR_INTERNET_WIFI") == 0) return;
+static void reconnectCloudWifi(const char *ssid, const char *password) {
+  WiFi.disconnect(false, false); // Keep local AP (192.168.4.1) running!
+  WiFi.setAutoReconnect(true);
+  if (ssid && ssid[0] && strcmp(ssid, "YOUR_INTERNET_WIFI") != 0) {
+    WiFi.begin(ssid, password ? password : "");
+    configTime(0, 0, "time.google.com", "pool.ntp.org");
+  }
+}
+
+static void startCloudLink(const char *ssid, const char *password) {
   cloudSnapshots = xQueueCreate(1, sizeof(CloudSnapshot));
   cloudCommands = xQueueCreate(1, sizeof(CloudCommand));
   cloudAcks = xQueueCreate(1, sizeof(CloudAck));
@@ -244,9 +252,7 @@ static void startCloudLink() {
            (unsigned long)randomWords[0], (unsigned long)randomWords[1],
            (unsigned long)randomWords[2], (unsigned long)randomWords[3]);
 
-  WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  configTime(0, 0, "time.google.com", "pool.ntp.org");
+  reconnectCloudWifi(ssid, password);
 
   if (xTaskCreate(cloudWorker, "firebase", 12288, nullptr, 1, nullptr) != pdPASS) {
     Serial.println("Firebase task could not start");
