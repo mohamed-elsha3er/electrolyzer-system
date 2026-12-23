@@ -74,7 +74,7 @@ const bool MANUAL_PUMP1_STOP_WHEN_FULL  = false;  // Allow manual Pump 1 testing
 
 // Voltage Sensor (0-25V module, 5:1 divider) & Current Sensor (ACS712-30A + 10k/10k divider)
 const float VOLTAGE_DIVIDER_RATIO     = 5.0;   // 30k/7.5k standard 0-25V sensor module
-const float VOLTAGE_CAL_MULT          = 2.89;  // Calibrated against multimeter (1.05V @ 1.09 -> 2.78V actual)
+const float VOLTAGE_CAL_MULT          = 1.05;  // Standard 5:1 divider trim (re-calibrate once VP gets >0V!)
 const float ACS712_DIVIDER_RATIO      = 2.0;   // 10k/10k divider to protect ESP32 3.3V pin
 const float ACS712_SENSITIVITY_V_A    = 0.066; // 0.066 V/A for ACS712-30A (66 mV/A)
 
@@ -283,14 +283,18 @@ float readMQ8Voltage() {
 
 void updateMQ8() {
   mq8_Vao = readMQ8Voltage();
-  if (mq8_Vao > 0.05 && mq8_Vao < 4.95) {
-    mq8_Rs = MQ8_RL_KOHM * (5.0 - mq8_Vao) / mq8_Vao;
-    float ratio = mq8_Rs / mq8_R0;
-    currentH2ppm = (ratio > 0.01) ? pow(10.0, (log10(ratio) - 2.60) / -1.497) : 9999.0;
-    if (currentH2ppm > 10000.0) currentH2ppm = 10000.0;
-  } else {
+  if (mq8_Vao <= 0.05) {
     mq8_Rs = 999.0;
     currentH2ppm = 0.0;
+  } else if (mq8_Vao >= 4.95) {
+    mq8_Rs = 0.1;
+    currentH2ppm = 10000.0; // Sensor saturated with high H2!
+  } else {
+    mq8_Rs = MQ8_RL_KOHM * (5.0 - mq8_Vao) / mq8_Vao;
+    float ratio = mq8_Rs / mq8_R0;
+    // MQ-8 datasheet curve aligned with MQ8_CLEAN_AIR_FACTOR = 70.0 (Rs/R0 = 1.0 at 1000 ppm)
+    currentH2ppm = (ratio > 0.01) ? pow(10.0, (log10(ratio) - 4.095) / -1.365) : 10000.0;
+    if (currentH2ppm > 10000.0) currentH2ppm = 10000.0;
   }
 }
 
@@ -311,18 +315,21 @@ bool calibrateMQ8CleanAir() {
 
 void updateVoltageAndCurrent() {
   uint32_t sumV_mV = 0;
+  uint32_t sumV_raw = 0;
   uint32_t sumI_mV = 0;
   for (int i = 0; i < 64; i++) {
-    sumV_mV += analogReadMilliVolts(PIN_VOLTAGE_SENSOR);
-    sumI_mV += analogReadMilliVolts(PIN_CURRENT_SENSOR);
+    sumV_raw += analogRead(PIN_VOLTAGE_SENSOR);
+    sumV_mV  += analogReadMilliVolts(PIN_VOLTAGE_SENSOR);
+    sumI_mV  += analogReadMilliVolts(PIN_CURRENT_SENSOR);
     delayMicroseconds(300);
   }
-  rawPinV_mV = sumV_mV / 64.0f;
+  const float avgV_raw = sumV_raw / 64.0f;
+  rawPinV_mV = (avgV_raw < 5.0f) ? 0.0f : (sumV_mV / 64.0f);
   rawPinI_mV = sumI_mV / 64.0f;
 
   float pinV = rawPinV_mV / 1000.0f;
   float vNew = pinV * VOLTAGE_DIVIDER_RATIO * VOLTAGE_CAL_MULT;
-  if (!relayCellState || vNew < 0.25f) {
+  if (!relayCellState || avgV_raw < 5.0f || vNew < 0.25f) {
     cellVoltageV = 0.0f;
   } else {
     cellVoltageV = (cellVoltageV < 0.1f) ? vNew : (cellVoltageV * 0.65f + vNew * 0.35f);
